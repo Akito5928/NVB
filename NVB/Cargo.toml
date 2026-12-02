@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nvb-syntax",
+    "crates/nvb-semantic",
+    "crates/nvb-compiler",
+    "crates/nvb-vm",
+    "crates/nvb-formatter",
+    "crates/nvb-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+authors = []
+description = "Next VBA (NVB): Free VBA. Beyond Office."
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
