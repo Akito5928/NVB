@@ -1,0 +1,15 @@
+5
+caught: Attempted to divide by zero
+finally runs
+Index 5 was out of range (length 2)
+argument: bad argument
+cleanup 1
+ok 1
+cleanup 0
+recovered zero!
+overflow detected
+k=1
+f1
+f2
+k=3
+f3

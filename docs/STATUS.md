@@ -1,0 +1,40 @@
+# Implementation status (milestone 2 / version 0.2)
+
+Honest status against *NVB Master Specification 1.0 (rev 0.1)*. Nothing marked "not implemented" is
+pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`, `NVB2090`, `NVB2091`).
+
+## Implemented and tested
+* Lexer (case-insensitive keywords, `'` comments, line continuation, interpolated strings, `"x"c`), parser with error recovery and positioned diagnostics (file, line, column, code, excerpt, hint).
+* Semantic analysis: undeclared names, duplicate names (case-insensitive), type mismatch, safe widening vs explicit narrowing, Const protection, Boolean conditions, argument checking (optional/named), return checks, **null safety** (`T?`, `??`, `?.`, flow narrowing), Private module members, import checks.
+* Compiler pipeline: AST → bytecode → VM (stack VM, call frames, globals, exceptions with `Finally` on return/break/continue/throw).
+* **Classes (milestone 2):** `Class`, `Interface`, `MustInherit`, fields, auto-properties (`Property X As T = default`), constructors (`Sub New`), `Me`, `MyBase`, `Inherits` (single), `Implements`, `Overridable`/`Overrides`/`MustOverride`, `Shared` members, `Public/Private/Protected/Friend` checks, virtual dispatch, user `ToString`, reference equality.
+* Language: Dim/Const/inference, all numeric types incl. checked overflow, Boolean, Char, String (`&`, interpolation), Select Case, For/For Each/While/Do, Function/Sub, Optional + named arguments, recursion, Module/Namespace, arrays, `List<T>`, `Dictionary<K,V>`, Try/Catch/Finally/Throw with exception hierarchy, top-level statements, `Sub Main` entry.
+* Standard library slice: see [standard-library.md](standard-library.md).
+* CLI: `new init run build(partial) test check fmt clean version help`.
+* CI: build + test on Windows, Linux, macOS (`.github/workflows/ci.yml`). *Cross-platform results are only known after a GitHub Actions run; the code was developed and tested on Linux.*
+
+## Not implemented (spec features still open)
+| Area | Missing |
+|---|---|
+| Language | Structure/Enum, constructor/method overloading, properties with custom Get/Set, `TypeOf ... Is`/casts, user-defined exceptions (`Inherits Exception`), generics (functions, classes, interfaces), lambdas and closures, Async/Await, ByRef, ParamArray, `Decimal`, `DateTime`, `TimeSpan`, `Set/Queue/Stack`, `Using`/Dispose, function return-type inference (return types are required), multi-file projects, `Result` type |
+| Runtime | cycle-safe GC (values are reference counted; reference cycles between collections can leak), bytecode verifier for untrusted bytecode, serialized bytecode / native backend (`nvb build` writes only a text listing), threads |
+| Std library | NVB.JSON, Net, GUI, Graphics, Data (SQLite), Web, Threading, Security |
+| Tooling | package manager (`add remove update package`, registry, lock file), debugger, language server, GUI designer |
+| Quality | no performance work yet (string-keyed builtin dispatch, tree of `Rc` values); no fuzzing |
+
+## Known limitations
+* Compound assignment `a(i()) += 1` evaluates the target expression twice.
+* Top-level variables used before their textual declaration are accepted (they hold their default until initialised).
+* Null narrowing is flow-insensitive across loops and function calls (runtime still raises `NullReferenceException`).
+* `Print a, b` separates with one space.
+* `Single` values are held as rounded doubles, so printing one shows double precision digits (e.g. `2.200000047683716`).
+* Variables named like a built-in class (`Path`, `File`, `Math`, ...) or a user class shadow that class (names are case-insensitive: `Dim player As New Player()` hides `Player`).
+* A method cannot declare `Implements I.Method` per member; interface methods are matched by name and signature.
+* Object fields are looked up by name at run time (slower than slot indexing).
+
+## Road to 1.0 (suggested order)
+1. Generics + lambdas/closures + ByRef/ParamArray, overloading, casts, custom exceptions, Using/Dispose.
+2. Multi-file projects, serialized bytecode, `nvb build` artifacts.
+3. JSON, DateTime, Set/Queue/Stack, SQLite.
+4. Net/Web/Threading/Async.
+5. GUI/Graphics, package manager, LSP, debugger.

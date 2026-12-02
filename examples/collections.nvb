@@ -1,0 +1,38 @@
+Dim numbers As Array<Integer> = [1, 2, 3, 4]
+Print numbers(0), numbers.Length
+numbers(1) = 20
+Print numbers
+
+Dim names As New List<String>()
+names.Add("Alice")
+names.Add("Bob")
+names.Add("Carol")
+Print names.Count, names(1)
+names.Remove("Bob")
+For Each n In names
+    Print "name: " & n
+Next
+
+Dim scores As New Dictionary<String, Integer>()
+scores("Alice") = 100
+scores("Bob") = 85
+scores("Alice") += 1
+For Each kv In scores
+    Print kv.Key & " -> " & kv.Value
+Next
+Print scores.ContainsKey("Bob"), scores.ContainsKey("Zed"), scores.Count
+
+Dim squares As Array<Integer> = New Array<Integer>(3)
+For i = 0 To 2
+    squares(i) = i * i
+Next
+Print squares
+
+Dim words = "the quick brown fox".Split(" ")
+Print words.Length, String.Join("-", words)
+Dim nums As New List<Integer>()
+nums.Add(5)
+nums.Add(1)
+nums.Add(3)
+nums.Sort()
+Print nums

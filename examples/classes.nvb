@@ -1,0 +1,125 @@
+Public Interface IAttackable
+    Sub Attack()
+    Function Describe() As String
+End Interface
+
+Public Class Player
+    Implements IAttackable
+
+    Public Property Name As String
+    Public Property HP As Integer = 100
+    Private secret As Integer = 7
+    Public Shared Count As Integer = 0
+
+    Public Sub New(name As String)
+        Me.Name = name
+        Count += 1
+    End Sub
+
+    Public Sub Attack()
+        Print Name & " attacks!"
+    End Sub
+
+    Public Function Describe() As String
+        Return $"{Name} (HP {HP}, secret {secret})"
+    End Function
+
+    Public Sub TakeDamage(amount As Integer)
+        HP -= amount
+        If HP < 0 Then HP = 0
+    End Sub
+
+    Public Shared Function Total() As Integer
+        Return Count
+    End Function
+End Class
+
+Public MustInherit Class Shape
+    Public MustOverride Function Area() As Double
+    Public Overridable Function Name() As String
+        Return "shape"
+    End Function
+    Public Function Report() As String
+        Return Name() & " area=" & Area()
+    End Function
+End Class
+
+Public Class Circle
+    Inherits Shape
+    Private r As Double
+    Public Sub New(r As Double)
+        Me.r = r
+    End Sub
+    Public Overrides Function Area() As Double
+        Return 3 * r * r
+    End Function
+    Public Overrides Function Name() As String
+        Return "circle"
+    End Function
+End Class
+
+Public Class Square
+    Inherits Shape
+    Public Side As Double = 2
+    Public Overrides Function Area() As Double
+        Return Side * Side
+    End Function
+End Class
+
+Public Class Animal
+    Public Sub New()
+        Print "Animal created"
+    End Sub
+    Public Overridable Function Sound() As String
+        Return "..."
+    End Function
+    Public Overrides Function ToString() As String
+        Return "Animal says " & Sound()
+    End Function
+End Class
+
+Public Class Dog
+    Inherits Animal
+    Public Sub New()
+        MyBase.New()
+        Print "Dog created"
+    End Sub
+    Public Overrides Function Sound() As String
+        Return "Woof (" & MyBase.Sound() & ")"
+    End Function
+End Class
+
+Dim hero As New Player("Hero")
+hero.Attack()
+hero.TakeDamage(30)
+Print hero.Describe()
+Print hero.HP, hero.Name
+hero.Name = "Hero2"
+Print hero.Name
+Dim p2 As New Player("Mage")
+Print Player.Count, Player.Total()
+
+Dim a As IAttackable = hero
+a.Attack()
+Print a.Describe()
+
+Dim shapes As New List<Shape>()
+shapes.Add(New Circle(2))
+shapes.Add(New Square())
+For Each sh In shapes
+    Print sh.Report()
+Next
+
+Dim d As New Dog()
+Print d
+Print "Result: " & d
+Dim animals As New List<Animal>()
+animals.Add(d)
+animals.Add(New Animal())
+Print animals
+
+Dim maybe As Player? = Nothing
+Print maybe?.Name ?? "nobody"
+maybe = hero
+Print maybe?.Name ?? "nobody"
+Print hero = maybe

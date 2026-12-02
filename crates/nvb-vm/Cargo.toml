@@ -1,0 +1,9 @@
+[package]
+name = "nvb-vm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nvb-compiler = { path = "../nvb-compiler" }
+nvb-syntax = { path = "../nvb-syntax" }

@@ -1,0 +1,16 @@
+[package]
+name = "nvb-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nvb"
+path = "src/main.rs"
+
+[dependencies]
+nvb-syntax = { path = "../nvb-syntax" }
+nvb-semantic = { path = "../nvb-semantic" }
+nvb-compiler = { path = "../nvb-compiler" }
+nvb-vm = { path = "../nvb-vm" }
+nvb-formatter = { path = "../nvb-formatter" }

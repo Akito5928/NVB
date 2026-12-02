@@ -1,0 +1,58 @@
+Function Divide(a As Integer, b As Integer) As Integer
+    Return a \ b
+End Function
+
+Try
+    Print Divide(10, 2)
+    Print Divide(1, 0)
+    Print "not reached"
+Catch ex As DivideByZeroException
+    Print "caught: " & ex.Message
+Finally
+    Print "finally runs"
+End Try
+
+Try
+    Dim a As Array<Integer> = [1, 2]
+    Print a(5)
+Catch ex As Exception
+    Print ex.Message
+End Try
+
+Try
+    Throw New ArgumentException("bad argument")
+Catch ex As IOException
+    Print "wrong handler"
+Catch ex As ArgumentException
+    Print "argument: " & ex.Message
+End Try
+
+Function Risky(n As Integer) As String
+    Try
+        If n = 0 Then Throw New Exception("zero!")
+        Return "ok " & n
+    Catch ex As Exception
+        Return "recovered " & ex.Message
+    Finally
+        Print "cleanup " & n
+    End Try
+End Function
+
+Print Risky(1)
+Print Risky(0)
+
+Dim i As Integer = Integer.MaxValue
+Try
+    i += 1
+Catch ex As OverflowException
+    Print "overflow detected"
+End Try
+
+For k = 1 To 3
+    Try
+        If k = 2 Then Continue For
+        Print "k=" & k
+    Finally
+        Print "f" & k
+    End Try
+Next

@@ -1,0 +1,8 @@
+Dim s = "Hello, World"
+Print s.Length, s.ToUpper(), s.Substring(7), s.Substring(0, 5), s.IndexOf("World"), s.Contains("lo"), s.Replace("l", "L")
+Print Left(s, 3), Right(s, 3), Mid(s, 8, 3), Len(s), UCase("a") & LCase("B"), Chr(65), Asc("A")
+Print CInt(3.5), CInt(2.5), CDbl("1.5") + 1, CStr(12) & "x", CBool("true")
+Print Math.Sqrt(16), Math.Max(3, 7), Math.Abs(-4), Math.Round(2.567, 2), Math.PI
+Print s(0), "abc" < "abd", 5 = 5.0
+Dim c As Char = "x"c
+Print c

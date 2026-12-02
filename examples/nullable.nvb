@@ -1,0 +1,18 @@
+Dim name As String? = Nothing
+Dim displayName = name ?? "Guest"
+Print displayName
+Print name?.Length ?? -1
+
+name = "Alice"
+Print name?.Length
+If name <> Nothing Then
+    Print name.Length
+    Print name.ToUpper()
+End If
+
+Function Describe(s As String?) As String
+    If s = Nothing Then Return "nothing"
+    Return "got " & s
+End Function
+Print Describe(Nothing)
+Print Describe("x")

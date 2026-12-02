@@ -1,0 +1,57 @@
+' Variables, types, operators, control flow
+Dim name As String = "NVB"
+Dim age As Integer = 20
+Dim score = 100
+Const AppName As String = "Next VBA"
+
+Print "Hello, " & name & "! " & $"age={age}, score={score}"
+Print AppName
+
+Dim big As Long = 3000000000
+Print big + 1
+Print 7 / 2, 7 \ 2, 7 Mod 3, 2 ^ 10
+Print -2 ^ 2
+
+If age >= 18 Then
+    Print "Adult"
+ElseIf age >= 13 Then
+    Print "Teenager"
+Else
+    Print "Child"
+End If
+
+Select Case score
+    Case 90 To 100
+        Print "Excellent"
+    Case 70 To 89
+        Print "Good"
+    Case Else
+        Print "Try again"
+End Select
+
+Dim total = 0
+For i As Integer = 1 To 5
+    total += i
+Next
+Print "total = " & total
+
+For i As Integer = 10 To 0 Step -5
+    Print i
+Next
+
+Dim count = 0
+While count < 3
+    count += 1
+End While
+Print count
+
+Do
+    count -= 1
+Loop While count > 0
+Print count
+
+For i = 1 To 10
+    If i Mod 2 = 0 Then Continue For
+    If i > 7 Then Exit For
+    Print "odd " & i
+Next

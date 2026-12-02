@@ -1,0 +1,44 @@
+Imports NVB.Core
+
+Function Add(a As Integer, b As Integer) As Integer
+    Return a + b
+End Function
+
+Function Greet(name As String, Optional greeting As String = "Hello") As String
+    Return $"{greeting}, {name}!"
+End Function
+
+Function Fib(n As Integer) As Long
+    If n < 2 Then Return n
+    Return Fib(n - 1) + Fib(n - 2)
+End Function
+
+Sub SayHello()
+    Print "Hello from a Sub"
+End Sub
+
+Namespace MyProject
+    Public Module Calculator
+        Dim calls As Integer = 0
+        Public Function Square(x As Double) As Double
+            calls += 1
+            Return x * x
+        End Function
+        Public Function CallCount() As Integer
+            Return calls
+        End Function
+    End Module
+End Namespace
+
+Module Main
+    Sub Main()
+        Print Add(2, 3)
+        Print Greet("World")
+        Print Greet(greeting:="Hi", name:="NVB")
+        SayHello()
+        Print Fib(20)
+        Print MyProject.Calculator.Square(1.5)
+        Print Calculator.Square(3)
+        Print Calculator.CallCount()
+    End Sub
+End Module

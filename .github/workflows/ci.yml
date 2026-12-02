@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build (release)
+        run: cargo build --release --workspace
+      - name: Test
+        run: cargo test --workspace --release
+      - name: Smoke test (nvb run)
+        shell: bash
+        run: |
+          ./target/release/nvb version
+          ./target/release/nvb run examples/hello.nvb
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvb-${{ matrix.os }}
+          path: |
+            target/release/nvb
+            target/release/nvb.exe
+          if-no-files-found: ignore

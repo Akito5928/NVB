@@ -1,0 +1,8 @@
+[package]
+name = "nvb-semantic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nvb-syntax = { path = "../nvb-syntax" }
