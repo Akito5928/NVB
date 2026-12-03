@@ -1,0 +1,70 @@
+Delegate Function Transformer(x As Integer) As Integer
+
+Dim square = Function(x As Integer) x * x
+Print square(5)
+
+Dim calculate = Function(x As Integer)
+    Dim result = x * 2
+    Return result + 10
+End Function
+Print calculate(4)
+
+Dim greet = Sub(name As String)
+    Print "Hello, " & name
+End Sub
+greet("NVB")
+
+' closures capture variables by reference
+Dim counter = 0
+Dim inc = Sub()
+    counter += 1
+End Sub
+inc()
+inc()
+Print counter
+
+Function MakeAdder(n As Integer) As Func(Of Integer, Integer)
+    Return Function(x As Integer) x + n
+End Function
+Dim add5 = MakeAdder(5)
+Dim add10 = MakeAdder(10)
+Print add5(1), add10(1), add5(add10(0))
+
+Function MakeCounter() As Func(Of Integer)
+    Dim c = 0
+    Return Function()
+        c += 1
+        Return c
+    End Function
+End Function
+Dim c1 = MakeCounter()
+Dim c2 = MakeCounter()
+Print c1(), c1(), c1(), c2()
+
+Function Apply(f As Transformer, v As Integer) As Integer
+    Return f(v)
+End Function
+Print Apply(Function(x) x * 3, 7)
+
+Dim twice As Func(Of Integer, Integer) = Function(x) x * 2
+Print twice(21), twice.Invoke(4)
+
+Dim actions As New List(Of Action)()
+For i = 1 To 3
+    actions.Add(Sub() Print "action " & i)
+Next
+actions.ForEach(Sub(a) a())
+
+Dim nums As New List(Of Integer)()
+For i = 1 To 6
+    nums.Add(i)
+Next
+Print nums.Where(Function(x) x Mod 2 = 0)
+Print nums.Select(Function(x) x * x)
+Print nums.Any(Function(x) x > 5), nums.All(Function(x) x > 1)
+Dim total = 0
+nums.ForEach(Sub(x) total += x)
+Print total
+
+Dim labels = nums.Select(Function(x) "n" & x)
+Print String.Join("-", labels)

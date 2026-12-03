@@ -10,7 +10,10 @@ enum Ctrl {
 struct FnCtx {
     code: Vec<Op>,
     lines: Vec<u32>,
-    scopes: Vec<HashMap<String, u32>>,
+    scopes: Vec<HashMap<String, (u32, bool)>>,
+    /// names of locals that lambdas capture (stored in shared cells)
+    boxed: std::collections::HashSet<String>,
+    pending_box: Vec<u32>,
     nlocals: u32,
     ctrl: Vec<Ctrl>,
     line: u32,
@@ -20,7 +23,7 @@ struct FnCtx {
 
 impl FnCtx {
     fn new(is_sub: bool, ret_ty: Ty) -> Self {
-        FnCtx { code: Vec::new(), lines: Vec::new(), scopes: vec![HashMap::new()], nlocals: 0, ctrl: Vec::new(), line: 0, is_sub, ret_ty }
+        FnCtx { code: Vec::new(), lines: Vec::new(), scopes: vec![HashMap::new()], boxed: Default::default(), pending_box: Vec::new(), nlocals: 0, ctrl: Vec::new(), line: 0, is_sub, ret_ty }
     }
 }
 
@@ -31,6 +34,8 @@ struct Compiler {
     func_index: HashMap<String, u32>,
     global_index: HashMap<String, u32>,
     class_index: HashMap<String, u32>,
+    extras: Vec<Function>,
+    n_srcs: usize,
     f: FnCtx,
 }
 
@@ -70,7 +75,7 @@ pub fn default_const(t: &Ty) -> Const {
 fn collect_funcs<'a>(stmts: &'a [Stmt], module: Option<&'a str>, out: &mut Vec<(&'a FuncDecl, Option<&'a str>)>) {
     for s in stmts {
         match &s.kind {
-            StmtKind::Func(f) => out.push((f, module)),
+            StmtKind::Func(f) if f.type_params.is_empty() => out.push((f, module)),
             StmtKind::Module(m) => collect_funcs(&m.members, Some(&m.name), out),
             StmtKind::Namespace(n) => collect_funcs(&n.members, None, out),
             _ => {}
@@ -84,7 +89,7 @@ fn collect_globals(stmts: &[Stmt], out: &mut Vec<String>) {
             StmtKind::Dim(d) if d.is_global => out.push(d.qname.clone()),
             StmtKind::Module(m) => collect_globals(&m.members, out),
             StmtKind::Namespace(n) => collect_globals(&n.members, out),
-            StmtKind::Class(c) => {
+            StmtKind::Class(c) if c.type_params.is_empty() => {
                 for m in &c.members {
                     if let MemberKind::Field(f) | MemberKind::Property(f) = &m.kind {
                         if m.shared || f.is_const {
@@ -151,19 +156,55 @@ impl Compiler {
         self.f.nlocals += 1;
         s
     }
-    fn declare(&mut self, name: &str) -> u32 {
+    /// Declare a local; returns (slot, boxed).
+    fn declare(&mut self, name: &str) -> (u32, bool) {
         let s = self.new_slot();
-        self.f.scopes.last_mut().unwrap().insert(name.to_lowercase(), s);
-        s
+        let l = name.to_lowercase();
+        let boxed = self.f.boxed.contains(&l);
+        self.f.scopes.last_mut().unwrap().insert(l, (s, boxed));
+        (s, boxed)
     }
-    fn local(&self, name: &str) -> u32 {
+    /// Declare a parameter: boxed parameters are wrapped in a cell by the function prologue.
+    fn declare_param(&mut self, name: &str) {
+        let (s, boxed) = self.declare(name);
+        if boxed {
+            self.f.pending_box.push(s);
+        }
+    }
+    fn flush_param_boxes(&mut self) {
+        let slots = std::mem::take(&mut self.f.pending_box);
+        for s in slots {
+            self.emit(Op::LoadLocal(s));
+            self.emit(Op::MakeCell);
+            self.emit(Op::StoreLocal(s));
+        }
+    }
+    fn try_local(&self, name: &str) -> Option<(u32, bool)> {
         let l = name.to_lowercase();
         for sc in self.f.scopes.iter().rev() {
             if let Some(s) = sc.get(&l) {
-                return *s;
+                return Some(*s);
             }
         }
-        panic!("internal error: unresolved local '{}'", name);
+        None
+    }
+    fn local(&self, name: &str) -> (u32, bool) {
+        self.try_local(name).unwrap_or_else(|| panic!("internal error: unresolved local '{}'", name))
+    }
+    fn load_var(&mut self, name: &str) {
+        let (s, boxed) = self.local(name);
+        self.emit(if boxed { Op::LoadCell(s) } else { Op::LoadLocal(s) });
+    }
+    fn store_var(&mut self, name: &str) {
+        let (s, boxed) = self.local(name);
+        self.emit(if boxed { Op::StoreCell(s) } else { Op::StoreLocal(s) });
+    }
+    /// Initialise a freshly declared local from the value on the stack.
+    fn store_new(&mut self, slot: u32, boxed: bool) {
+        if boxed {
+            self.emit(Op::MakeCell);
+        }
+        self.emit(Op::StoreLocal(slot));
     }
 
     // ---------------------------------------------------------------- statements
@@ -235,11 +276,26 @@ impl Compiler {
             }),
             StmtKind::Return(v) => self.do_return(v.as_ref()),
             StmtKind::Try(t) => self.try_stmt(t),
+            StmtKind::Using(u) => {
+                self.push_scope();
+                self.dim(&u.decl);
+                let dispose = Stmt {
+                    kind: StmtKind::Expr(Expr {
+                        kind: ExprKind::MethodCall(Box::new(Expr { kind: ExprKind::Ident(u.decl.name.clone()), span: s.span, ty: u.decl.resolved.clone() }), "dispose".to_string(), vec![], true),
+                        span: s.span,
+                        ty: Ty::Unit,
+                    }),
+                    span: s.span,
+                };
+                let t = TryStmt { body: u.body.clone(), catches: vec![], finally: Some(vec![dispose]) };
+                self.try_stmt(&t);
+                self.pop_scope();
+            }
             StmtKind::Throw(e) => {
                 self.expr(e);
                 self.emit(Op::Throw);
             }
-            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {}
+            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Delegate(_) => {}
         }
     }
 
@@ -252,8 +308,8 @@ impl Compiler {
             let g = self.global_index[&d.qname];
             self.emit(Op::StoreGlobal(g));
         } else {
-            let slot = self.declare(&d.name);
-            self.emit(Op::StoreLocal(slot));
+            let (slot, boxed) = self.declare(&d.name);
+            self.store_new(slot, boxed);
         }
     }
 
@@ -261,8 +317,7 @@ impl Compiler {
         match &target.kind {
             ExprKind::Ident(n) => {
                 self.expr(value);
-                let s = self.local(n);
-                self.emit(Op::StoreLocal(s));
+                self.store_var(n);
             }
             ExprKind::Global(k) => {
                 self.expr(value);
@@ -362,11 +417,11 @@ impl Compiler {
 
     fn for_stmt(&mut self, f: &ForStmt) {
         self.push_scope();
-        let var = self.declare(&f.var);
+        let (var, var_boxed) = self.declare(&f.var);
         let end_s = self.new_slot();
         let step_s = self.new_slot();
         self.expr(&f.start);
-        self.emit(Op::StoreLocal(var));
+        self.store_new(var, var_boxed);
         self.expr(&f.end);
         self.emit(Op::StoreLocal(end_s));
         match &f.step {
@@ -382,7 +437,7 @@ impl Compiler {
         }
         self.emit(Op::StoreLocal(step_s));
         let top = self.here();
-        self.emit(Op::LoadLocal(var));
+        self.load_var(&f.var);
         self.emit(Op::LoadLocal(end_s));
         self.emit(Op::LoadLocal(step_s));
         self.emit(Op::ForTest);
@@ -390,13 +445,13 @@ impl Compiler {
         self.f.ctrl.push(Ctrl::Loop { kind: LoopKind::For, breaks: vec![], continues: vec![] });
         self.block(&f.body);
         let cont = self.here();
-        self.emit(Op::LoadLocal(var));
+        self.load_var(&f.var);
         self.emit(Op::LoadLocal(step_s));
         self.emit(Op::Add);
         if matches!(f.resolved, Ty::Single) {
             self.emit(Op::Conv(ConvTy::Single));
         }
-        self.emit(Op::StoreLocal(var));
+        self.store_var(&f.var);
         self.emit(Op::Jump(top));
         self.end_loop(Some(cont), jf);
         self.pop_scope();
@@ -405,13 +460,13 @@ impl Compiler {
     fn foreach_stmt(&mut self, f: &ForEachStmt) {
         self.push_scope();
         let it = self.new_slot();
-        let var = self.declare(&f.var);
+        let (var, var_boxed) = self.declare(&f.var);
         self.expr(&f.iter);
         self.emit(Op::IterInit);
         self.emit(Op::StoreLocal(it));
         let top = self.here();
         let next = self.emit(Op::IterNext(it, 0));
-        self.emit(Op::StoreLocal(var));
+        self.store_new(var, var_boxed);
         self.f.ctrl.push(Ctrl::Loop { kind: LoopKind::For, breaks: vec![], continues: vec![] });
         self.block(&f.body);
         self.emit(Op::Jump(top));
@@ -538,8 +593,8 @@ impl Compiler {
                 self.push_scope();
                 match &c.var {
                     Some(v) => {
-                        let slot = self.declare(v);
-                        self.emit(Op::StoreLocal(slot));
+                        let (slot, boxed) = self.declare(v);
+                        self.store_new(slot, boxed);
                     }
                     None => {
                         self.emit(Op::Pop);
@@ -607,10 +662,7 @@ impl Compiler {
                     self.emit(Op::ConcatN(1));
                 }
             }
-            ExprKind::Ident(n) => {
-                let s = self.local(n);
-                self.emit(Op::LoadLocal(s));
-            }
+            ExprKind::Ident(n) => self.load_var(n),
             ExprKind::Global(k) => {
                 let g = self.global_index[k];
                 self.emit(Op::LoadGlobal(g));
@@ -722,7 +774,15 @@ impl Compiler {
                     self.emit(Op::NewObj(n, args.len() as u32));
                 }
             }
-            ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::New(..) => {
+            ExprKind::CallValue(callee, args) => {
+                self.expr(callee);
+                for a in args {
+                    self.expr(a);
+                }
+                self.emit(Op::CallValue(args.len() as u32));
+            }
+            ExprKind::Lambda(l) => self.lambda(l),
+            ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::New(..) | ExprKind::TypeOf(..) | ExprKind::Cast(..) => {
                 panic!("internal error: unresolved expression reached the code generator")
             }
         }
@@ -781,6 +841,36 @@ impl Compiler {
         }
     }
 
+    fn lambda(&mut self, l: &LambdaDecl) {
+        let mut caps: Vec<String> = free_vars(l).into_iter().filter(|n| self.try_local(n).is_some()).collect();
+        caps.sort();
+        let idx = self.n_srcs + self.extras.len();
+        self.extras.push(Function { name: "<lambda>".into(), nparams: 0, nlocals: 0, code: vec![], lines: vec![] });
+        let saved = std::mem::replace(&mut self.f, FnCtx::new(l.is_sub, l.ret_ty.clone()));
+        self.f.line = l.span.line;
+        self.f.boxed = boxed_of(&l.body, &[]);
+        for n in &caps {
+            // captured variables arrive as cells
+            let s = self.new_slot();
+            self.f.scopes.last_mut().unwrap().insert(n.clone(), (s, true));
+        }
+        for p in &l.params {
+            self.declare_param(&p.name);
+        }
+        self.flush_param_boxes();
+        self.block_noscope(&l.body);
+        self.fall_through(l.is_sub, &l.ret_ty);
+        let nparams = caps.len() + l.params.len();
+        let func = self.finish("<lambda>", nparams, l.is_sub, l.ret_ty.clone());
+        self.f = saved;
+        self.extras[idx - self.n_srcs] = func;
+        for n in &caps {
+            let (s, _) = self.local(n);
+            self.emit(Op::LoadLocal(s));
+        }
+        self.emit(Op::MakeClosure(idx as u32, caps.len() as u32));
+    }
+
     fn fall_through(&mut self, is_sub: bool, ret: &Ty) {
         if is_sub {
             self.emit(Op::Nothing);
@@ -797,6 +887,182 @@ impl Compiler {
     }
 }
 
+/// Free-variable analysis for lambdas.
+struct Scan<'a> {
+    used: std::collections::HashSet<String>,
+    declared: std::collections::HashSet<String>,
+    lambdas: Vec<&'a LambdaDecl>,
+    descend: bool,
+}
+
+impl<'a> Scan<'a> {
+    fn new(descend: bool) -> Self {
+        Scan { used: Default::default(), declared: Default::default(), lambdas: Vec::new(), descend }
+    }
+    fn stmts(&mut self, ss: &'a [Stmt]) {
+        for s in ss {
+            self.stmt(s);
+        }
+    }
+    fn stmt(&mut self, s: &'a Stmt) {
+        match &s.kind {
+            StmtKind::Dim(d) => {
+                self.declared.insert(d.name.to_lowercase());
+                if let Some(i) = &d.init {
+                    self.expr(i);
+                }
+            }
+            StmtKind::Assign { target, value, .. } => {
+                self.expr(target);
+                self.expr(value);
+            }
+            StmtKind::Expr(e) | StmtKind::Throw(e) => self.expr(e),
+            StmtKind::Print(a) => a.iter().for_each(|e| self.expr(e)),
+            StmtKind::If { branches, else_body } => {
+                for (c, b) in branches {
+                    self.expr(c);
+                    self.stmts(b);
+                }
+                if let Some(b) = else_body {
+                    self.stmts(b);
+                }
+            }
+            StmtKind::Select(sel) => {
+                self.expr(&sel.subject);
+                for c in &sel.cases {
+                    for it in &c.items {
+                        match it {
+                            CaseItem::Value(e) | CaseItem::Is(_, e) => self.expr(e),
+                            CaseItem::Range(a, b) => {
+                                self.expr(a);
+                                self.expr(b);
+                            }
+                        }
+                    }
+                    self.stmts(&c.body);
+                }
+                if let Some(b) = &sel.else_body {
+                    self.stmts(b);
+                }
+            }
+            StmtKind::For(f) => {
+                self.declared.insert(f.var.to_lowercase());
+                self.expr(&f.start);
+                self.expr(&f.end);
+                if let Some(st) = &f.step {
+                    self.expr(st);
+                }
+                self.stmts(&f.body);
+            }
+            StmtKind::ForEach(f) => {
+                self.declared.insert(f.var.to_lowercase());
+                self.expr(&f.iter);
+                self.stmts(&f.body);
+            }
+            StmtKind::While { cond, body } => {
+                self.expr(cond);
+                self.stmts(body);
+            }
+            StmtKind::Do(d) => {
+                if let Some(c) = &d.cond {
+                    self.expr(c);
+                }
+                self.stmts(&d.body);
+            }
+            StmtKind::Return(v) => {
+                if let Some(e) = v {
+                    self.expr(e);
+                }
+            }
+            StmtKind::Using(u) => {
+                self.declared.insert(u.decl.name.to_lowercase());
+                if let Some(i) = &u.decl.init {
+                    self.expr(i);
+                }
+                self.stmts(&u.body);
+            }
+            StmtKind::Try(t) => {
+                self.stmts(&t.body);
+                for c in &t.catches {
+                    if let Some(v) = &c.var {
+                        self.declared.insert(v.to_lowercase());
+                    }
+                    self.stmts(&c.body);
+                }
+                if let Some(f) = &t.finally {
+                    self.stmts(f);
+                }
+            }
+            StmtKind::Namespace(n) => self.stmts(&n.members),
+            _ => {}
+        }
+    }
+    fn expr(&mut self, e: &'a Expr) {
+        match &e.kind {
+            ExprKind::Ident(n) => {
+                self.used.insert(n.to_lowercase());
+            }
+            ExprKind::Interp(parts) => {
+                for p in parts {
+                    if let InterpPart::Expr(x) = p {
+                        self.expr(x);
+                    }
+                }
+            }
+            ExprKind::Unary(_, a) | ExprKind::Convert(a, _) | ExprKind::Member(a, _, _) | ExprKind::Prop(a, _, _) => self.expr(a),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Call(c, args) => {
+                self.expr(c);
+                args.iter().for_each(|a| self.expr(&a.value));
+            }
+            ExprKind::New(_, args) => args.iter().for_each(|a| self.expr(&a.value)),
+            ExprKind::ArrayLit(v) | ExprKind::BuiltinCall(_, v) | ExprKind::FuncCall(_, v) | ExprKind::NewObj(_, v) => v.iter().for_each(|x| self.expr(x)),
+            ExprKind::MethodCall(o, _, args, _) | ExprKind::CallValue(o, args) => {
+                self.expr(o);
+                args.iter().for_each(|x| self.expr(x));
+            }
+            ExprKind::Lambda(l) => {
+                if self.descend {
+                    for p in &l.params {
+                        self.declared.insert(p.name.to_lowercase());
+                    }
+                    self.stmts(&l.body);
+                } else {
+                    self.lambdas.push(l);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Names a lambda uses from its enclosing function.
+fn free_vars(l: &LambdaDecl) -> Vec<String> {
+    let mut sc = Scan::new(true);
+    for p in &l.params {
+        sc.declared.insert(p.name.to_lowercase());
+    }
+    sc.stmts(&l.body);
+    sc.used.difference(&sc.declared).cloned().collect()
+}
+
+/// Locals of a function body that are captured by lambdas (and so live in shared cells).
+fn boxed_of(body: &[Stmt], extra_exprs: &[&Expr]) -> std::collections::HashSet<String> {
+    let mut sc = Scan::new(false);
+    sc.stmts(body);
+    for e in extra_exprs {
+        sc.expr(e);
+    }
+    let mut out = std::collections::HashSet::new();
+    for l in sc.lambdas.clone() {
+        out.extend(free_vars(l));
+    }
+    out
+}
+
 enum FnSrc<'a> {
     Plain(&'a FuncDecl, Option<&'a str>),
     Method { f: &'a FuncDecl, class: &'a ClassDecl },
@@ -806,11 +1072,56 @@ enum FnSrc<'a> {
 fn collect_classes<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a ClassDecl>) {
     for s in stmts {
         match &s.kind {
-            StmtKind::Class(c) => out.push(c),
+            StmtKind::Class(c) if c.type_params.is_empty() => out.push(c),
             StmtKind::Namespace(n) => collect_classes(&n.members, out),
             _ => {}
         }
     }
+}
+
+fn typeref_key(t: &TypeRef) -> String {
+    let mut s = t.name.to_lowercase();
+    if !t.args.is_empty() {
+        let parts: Vec<String> = t.args.iter().map(typeref_display).collect();
+        s = format!("{}<{}>", s, parts.join(", ").to_lowercase());
+    }
+    s
+}
+
+fn typeref_display(t: &TypeRef) -> String {
+    let mut s = t.name.clone();
+    if !t.args.is_empty() {
+        let parts: Vec<String> = t.args.iter().map(typeref_display).collect();
+        s = format!("{}<{}>", s, parts.join(", "));
+    }
+    if t.nullable {
+        s.push('?');
+    }
+    s
+}
+
+fn ancestors_of(all: &HashMap<String, &ClassDecl>, c: &ClassDecl) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    let push_refs = |c: &ClassDecl, stack: &mut Vec<String>| {
+        if let Some(b) = &c.base {
+            stack.push(typeref_key(b));
+        }
+        for i in &c.implements {
+            stack.push(typeref_key(i));
+        }
+    };
+    push_refs(c, &mut stack);
+    while let Some(k) = stack.pop() {
+        if out.contains(&k) {
+            continue;
+        }
+        out.push(k.clone());
+        if let Some(d) = all.get(&k) {
+            push_refs(d, &mut stack);
+        }
+    }
+    out
 }
 
 fn base_of<'a>(map: &HashMap<String, &'a ClassDecl>, c: &ClassDecl) -> Option<&'a ClassDecl> {
@@ -881,6 +1192,7 @@ pub fn compile(prog: &Program) -> Bytecode {
     collect_classes(&prog.body, &mut all_classes);
     let concrete: Vec<&ClassDecl> = all_classes.iter().copied().filter(|c| !c.is_interface).collect();
     let class_map: HashMap<String, &ClassDecl> = concrete.iter().map(|c| (c.name.to_lowercase(), *c)).collect();
+    let all_map: HashMap<String, &ClassDecl> = all_classes.iter().filter(|c| c.type_params.is_empty()).map(|c| (c.name.to_lowercase(), *c)).collect();
     let mut globals = Vec::new();
     collect_globals(&prog.body, &mut globals);
 
@@ -907,6 +1219,8 @@ pub fn compile(prog: &Program) -> Bytecode {
         func_index: HashMap::new(),
         global_index: HashMap::new(),
         class_index: HashMap::new(),
+        extras: Vec::new(),
+        n_srcs: srcs.len(),
         f: FnCtx::new(true, Ty::Unit),
     };
     for (i, g) in globals.iter().enumerate() {
@@ -934,6 +1248,7 @@ pub fn compile(prog: &Program) -> Bytecode {
             name: cd.name.clone(),
             field_names: fields.iter().map(|f| f.0.clone()).collect(),
             field_defaults: fields.into_iter().map(|f| f.1).collect(),
+            ancestors: ancestors_of(&all_map, cd),
             methods,
         });
     }
@@ -944,9 +1259,11 @@ pub fn compile(prog: &Program) -> Bytecode {
             FnSrc::Plain(f, module) => {
                 c.f = FnCtx::new(f.is_sub, f.ret_ty.clone());
                 c.f.line = f.span.line;
+                c.f.boxed = boxed_of(&f.body, &[]);
                 for p in &f.params {
-                    c.declare(&p.name);
+                    c.declare_param(&p.name);
                 }
+                c.flush_param_boxes();
                 c.block_noscope(&f.body);
                 c.fall_through(f.is_sub, &f.ret_ty);
                 let display = match module {
@@ -960,13 +1277,15 @@ pub fn compile(prog: &Program) -> Bytecode {
                 c.f.line = f.span.line;
                 let shared = class.members.iter().any(|m| matches!(&m.kind, MemberKind::Method(g) if std::ptr::eq(g, *f)) && m.shared);
                 let mut np = f.params.len();
+                c.f.boxed = boxed_of(&f.body, &[]);
                 if !shared {
-                    c.declare("me");
+                    c.declare_param("me");
                     np += 1;
                 }
                 for p in &f.params {
-                    c.declare(&p.name);
+                    c.declare_param(&p.name);
                 }
+                c.flush_param_boxes();
                 c.block_noscope(&f.body);
                 c.fall_through(f.is_sub, &f.ret_ty);
                 compiled.push(c.finish(&format!("{}.{}", class.name, f.name), np, f.is_sub, f.ret_ty.clone()));
@@ -974,14 +1293,20 @@ pub fn compile(prog: &Program) -> Bytecode {
             FnSrc::Ctor { f, class } => {
                 c.f = FnCtx::new(true, Ty::Unit);
                 c.f.line = f.map_or(class.span.line, |f| f.span.line);
-                c.declare("me");
+                let inits: Vec<&Expr> = class.members.iter().filter_map(|m| match &m.kind {
+                    MemberKind::Field(fd) | MemberKind::Property(fd) if !m.shared && !fd.is_const => fd.init.as_ref(),
+                    _ => None,
+                }).collect();
+                c.f.boxed = boxed_of(f.map_or(&[][..], |f| &f.body[..]), &inits);
+                c.declare_param("me");
                 let mut np = 1;
                 if let Some(f) = f {
                     for p in &f.params {
-                        c.declare(&p.name);
+                        c.declare_param(&p.name);
                     }
                     np += f.params.len();
                 }
+                c.flush_param_boxes();
                 let body: &[Stmt] = f.map_or(&[][..], |f| &f.body[..]);
                 let explicit = matches!(body.first().map(|s| &s.kind), Some(StmtKind::Expr(Expr { kind: ExprKind::FuncCall(q, a), .. }))
                     if q.ends_with("::new") && matches!(a.first().map(|x| &x.kind), Some(ExprKind::Ident(n)) if n.eq_ignore_ascii_case("me")));
@@ -989,7 +1314,7 @@ pub fn compile(prog: &Program) -> Bytecode {
                     c.stmt(&body[0]);
                 } else if let Some(b) = base_of(&class_map, class) {
                     let bi = c.func_index[&format!("{}::new", b.name.to_lowercase())];
-                    c.emit(Op::LoadLocal(0));
+                    c.load_var("me");
                     c.emit(Op::Call(bi, 1));
                     c.emit(Op::Pop);
                 }
@@ -997,7 +1322,7 @@ pub fn compile(prog: &Program) -> Bytecode {
                     if let MemberKind::Field(fd) | MemberKind::Property(fd) = &m.kind {
                         if let (false, false, Some(init)) = (m.shared, fd.is_const, &fd.init) {
                             c.f.line = init.span.line;
-                            c.emit(Op::LoadLocal(0));
+                            c.load_var("me");
                             c.expr(init);
                             let n = c.name(&fd.name.to_lowercase());
                             c.emit(Op::SetProp(n));
@@ -1012,6 +1337,7 @@ pub fn compile(prog: &Program) -> Bytecode {
     }
     // top-level chunk
     c.f = FnCtx::new(true, Ty::Unit);
+    c.f.boxed = boxed_of(&prog.body, &[]);
     fn module_inits(c: &mut Compiler, stmts: &[Stmt]) {
         for s in stmts {
             match &s.kind {
@@ -1023,7 +1349,7 @@ pub fn compile(prog: &Program) -> Bytecode {
                         }
                     }
                 }
-                StmtKind::Class(cd) => {
+                StmtKind::Class(cd) if cd.type_params.is_empty() => {
                     for m in &cd.members {
                         if let MemberKind::Field(f) | MemberKind::Property(f) = &m.kind {
                             if m.shared || f.is_const {
@@ -1047,7 +1373,7 @@ pub fn compile(prog: &Program) -> Bytecode {
     fn top_level(c: &mut Compiler, stmts: &[Stmt]) {
         for s in stmts {
             match &s.kind {
-                StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {}
+                StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Delegate(_) => {}
                 StmtKind::Namespace(n) => top_level(c, &n.members),
                 _ => c.stmt(s),
             }
@@ -1062,6 +1388,8 @@ pub fn compile(prog: &Program) -> Bytecode {
     c.emit(Op::Nothing);
     c.emit(Op::Return);
     let main = c.finish("<main>", 0, true, Ty::Unit);
+    let extras = std::mem::take(&mut c.extras);
+    compiled.extend(extras);
     compiled.push(main);
     c.bc.main = compiled.len() - 1;
     c.bc.functions = compiled;

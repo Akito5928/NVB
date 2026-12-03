@@ -1,0 +1,87 @@
+Public Interface IAnimal
+    Function Sound() As String
+End Interface
+
+Public Class Animal
+    Implements IAnimal
+    Public Function Sound() As String
+        Return "..."
+    End Function
+End Class
+
+Public Class Dog
+    Inherits Animal
+    Public Name As String = "Rex"
+    Public Sub Bark()
+        Print Name & " barks"
+    End Sub
+End Class
+
+Public Class Cat
+    Inherits Animal
+End Class
+
+Dim a As Animal = New Dog()
+If TypeOf a Is Dog Then
+    Print "a is a Dog"
+End If
+Print TypeOf a Is Cat, TypeOf a Is Animal, TypeOf a Is IAnimal
+
+Dim d = CType(a, Dog)
+d.Bark()
+Dim c = TryCast(a, Cat)
+Print c = Nothing
+Dim maybe = TryCast(a, Dog)
+If maybe <> Nothing Then
+    maybe.Bark()
+End If
+Try
+    Dim bad = CType(a, Cat)
+Catch ex As InvalidCastException
+    Print "cast failed: " & ex.Message
+End Try
+
+Dim o As Object = 42
+Print TypeOf o Is Integer, TypeOf o Is String
+Print CType(3.7, Integer), CType("12", Long) + 1, CType(5, Double) / 2
+
+Public Class Resource
+    Implements IDisposable
+    Private id As Integer
+    Public Sub New(id As Integer)
+        Me.id = id
+        Print "open " & id
+    End Sub
+    Public Sub Use()
+        Print "use " & id
+    End Sub
+    Public Sub Dispose()
+        Print "close " & id
+    End Sub
+End Class
+
+Using r = New Resource(1)
+    r.Use()
+End Using
+
+Using outer = New Resource(2)
+    Using inner = New Resource(3)
+        inner.Use()
+    End Using
+    outer.Use()
+End Using
+
+Try
+    Using r2 = New Resource(4)
+        Throw New Exception("boom")
+    End Using
+Catch ex As Exception
+    Print "caught " & ex.Message
+End Try
+
+Function Run() As Integer
+    Using r5 = New Resource(5)
+        Return 99
+    End Using
+End Function
+Print Run()

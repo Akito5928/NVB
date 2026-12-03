@@ -204,6 +204,151 @@ impl Parser {
         out
     }
 
+    /// `(Of` follows
+    fn at_of(&self) -> bool {
+        self.at_op("(") && matches!(self.peek_at(1), Tok::Ident(s) if s.eq_ignore_ascii_case("of"))
+    }
+
+    /// `(Of T, U As Constraint)` or `<T, U>` after a generic declaration name.
+    fn parse_type_params(&mut self) -> PR<Vec<TypeParam>> {
+        let mut out = Vec::new();
+        let angle = self.at_op("<");
+        if !angle && !self.at_of() {
+            return Ok(out);
+        }
+        self.advance();
+        if !angle {
+            self.advance();
+        }
+        loop {
+            let (name, _) = self.expect_ident()?;
+            let mut constraint = None;
+            let mut new_constraint = false;
+            if self.eat_kw("as") {
+                if self.eat_kw("new") {
+                    new_constraint = true;
+                } else {
+                    constraint = Some(self.parse_type()?);
+                }
+            }
+            out.push(TypeParam { name, constraint, new_constraint });
+            if !self.eat_op(",") {
+                break;
+            }
+        }
+        if angle {
+            self.expect_op(">")?;
+        } else {
+            self.expect_op(")")?;
+        }
+        Ok(out)
+    }
+
+    fn expect_end_noeol(&mut self, what: &str) -> PR<()> {
+        if !self.at_kw("end") {
+            return self.err_hint("NVB1012", format!("missing 'End {}'", what), &format!("close the block with 'End {}'", what));
+        }
+        self.advance();
+        if let Tok::Kw(k) = self.peek() {
+            if k.eq_ignore_ascii_case(what) {
+                self.advance();
+                return Ok(());
+            }
+        }
+        self.unexpected(&format!("'{}' after 'End'", what))
+    }
+
+    fn parse_lambda(&mut self) -> PR<Expr> {
+        let span = self.span();
+        let is_sub = self.at_kw("sub");
+        self.advance();
+        let mut params = Vec::new();
+        self.expect_op("(")?;
+        if !self.at_op(")") {
+            loop {
+                params.push(self.parse_param()?);
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+        }
+        self.expect_op(")")?;
+        let ret = if !is_sub && self.eat_kw("as") { Some(self.parse_type()?) } else { None };
+        let body;
+        if self.at_eol() {
+            // multi-line lambda: the statement that contains it consumes the final newline
+            self.advance();
+            body = self.parse_block();
+            self.expect_end_noeol(if is_sub { "Sub" } else { "Function" })?;
+        } else if is_sub {
+            let sspan = self.span();
+            let k = self.parse_simple_stmt_inline()?;
+            body = vec![Stmt { kind: k, span: sspan }];
+        } else {
+            let e = self.parse_expr()?;
+            let sp = e.span;
+            body = vec![Stmt { kind: StmtKind::Return(Some(e)), span: sp }];
+        }
+        Ok(Expr::new(ExprKind::Lambda(Box::new(LambdaDecl { params, ret, is_sub, body, span, param_tys: Vec::new(), ret_ty: Ty::Unknown })), span))
+    }
+
+    fn parse_using(&mut self) -> PR<StmtKind> {
+        self.advance();
+        let (name, name_span) = self.expect_ident()?;
+        let mut ty = None;
+        let mut init = None;
+        if self.eat_kw("as") {
+            if self.at_kw("new") {
+                let nspan = self.span();
+                self.advance();
+                let t = self.parse_type()?;
+                let args = if self.at_op("(") { self.parse_args()? } else { Vec::new() };
+                ty = Some(t.clone());
+                init = Some(Expr::new(ExprKind::New(t, args), nspan));
+            } else {
+                ty = Some(self.parse_type()?);
+            }
+        }
+        if self.eat_op("=") {
+            init = Some(self.parse_expr()?);
+        }
+        if init.is_none() {
+            return self.err("NVB1033", "'Using' needs an initial value: Using x = expr");
+        }
+        self.end_stmt()?;
+        let body = self.parse_block();
+        self.expect_end("Using")?;
+        let decl = DimDecl { name, name_span, ty, init, is_const: false, is_global: false, qname: String::new(), resolved: Ty::Unknown };
+        Ok(StmtKind::Using(UsingStmt { decl, body }))
+    }
+
+    fn parse_delegate(&mut self) -> PR<StmtKind> {
+        let span = self.span();
+        self.advance();
+        let is_sub = match self.peek() {
+            Tok::Kw("sub") => true,
+            Tok::Kw("function") => false,
+            _ => return self.unexpected("Sub or Function after 'Delegate'"),
+        };
+        self.advance();
+        let (name, _) = self.expect_ident()?;
+        let mut params = Vec::new();
+        if self.eat_op("(") {
+            if !self.at_op(")") {
+                loop {
+                    params.push(self.parse_param()?);
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+            }
+            self.expect_op(")")?;
+        }
+        let ret = if !is_sub && self.eat_kw("as") { Some(self.parse_type()?) } else { None };
+        self.end_stmt()?;
+        Ok(StmtKind::Delegate(DelegateDecl { name, span, params, ret, is_sub }))
+    }
+
     fn expect_end(&mut self, what: &str) -> PR<()> {
         if !self.at_kw("end") {
             return self.err_hint(
@@ -356,7 +501,8 @@ impl Parser {
                         Tok::Kw("class") => self.parse_class(false, is_abstract)?,
                         Tok::Kw("interface") => self.parse_class(true, false)?,
                         Tok::Kw("enum") => self.parse_enum(false)?,
-                        _ => return self.unexpected("Function, Sub, Module, Class, Interface, Enum, Dim or Const after an access modifier"),
+                        Tok::Kw("delegate") => self.parse_delegate()?,
+                        _ => return self.unexpected("Function, Sub, Module, Class, Interface, Enum, Delegate, Dim or Const after an access modifier"),
                     }
                 }
                 "function" | "sub" => self.parse_func(false)?,
@@ -370,6 +516,8 @@ impl Parser {
                     return e.map(|k| Stmt { kind: k, span });
                 }
                 "enum" => self.parse_enum(false)?,
+                "delegate" => self.parse_delegate()?,
+                "using" => self.parse_using()?,
                 "async" => return self.not_implemented("Async/Await"),
                 "imports" => return self.err("NVB1013", "'Imports' must appear at the top level of a file"),
                 _ => self.parse_expr_or_assign()?,
@@ -484,6 +632,14 @@ impl Parser {
                 args.push(self.parse_type()?);
             }
             self.expect_op(">")?;
+        } else if self.at_of() {
+            self.advance();
+            self.advance();
+            args.push(self.parse_type()?);
+            while self.eat_op(",") {
+                args.push(self.parse_type()?);
+            }
+            self.expect_op(")")?;
         }
         let nullable = self.eat_op("?");
         Ok(TypeRef { name, args, nullable, span })
@@ -733,9 +889,7 @@ impl Parser {
         let is_sub = self.at_kw("sub");
         self.advance();
         let (name, _) = self.expect_ident()?;
-        if self.at_op("<") {
-            return self.not_implemented("Generic functions");
-        }
+        let type_params = self.parse_type_params()?;
         let mut params = Vec::new();
         if self.eat_op("(") {
             if !self.at_op(")") {
@@ -759,6 +913,7 @@ impl Parser {
             ret,
             is_sub,
             private,
+            type_params,
             body,
             qname: String::new(),
             param_tys: Vec::new(),
@@ -848,9 +1003,7 @@ impl Parser {
         let span = self.span();
         self.advance();
         let (name, _) = self.expect_ident()?;
-        if self.at_op("<") {
-            return self.not_implemented("Generic classes");
-        }
+        let type_params = self.parse_type_params()?;
         self.end_stmt()?;
         let mut base = None;
         let mut implements = Vec::new();
@@ -867,7 +1020,7 @@ impl Parser {
             }
         }
         self.expect_end(if is_interface { "Interface" } else { "Class" })?;
-        Ok(StmtKind::Class(ClassDecl { name, span, is_interface, is_abstract, base, implements, members }))
+        Ok(StmtKind::Class(ClassDecl { name, span, is_interface, is_abstract, base, implements, type_params, members }))
     }
 
     fn parse_class_member(&mut self, is_interface: bool, base: &mut Option<TypeRef>, implements: &mut Vec<TypeRef>) -> PR<Option<Member>> {
@@ -936,8 +1089,23 @@ impl Parser {
 
     fn parse_field_rest(&mut self, is_const: bool) -> PR<FieldDecl> {
         let (name, name_span) = self.expect_ident()?;
-        let ty = if self.eat_kw("as") { Some(self.parse_type()?) } else { None };
-        let init = if self.eat_op("=") { Some(self.parse_expr()?) } else { None };
+        let mut ty = None;
+        let mut init = None;
+        if self.eat_kw("as") {
+            if self.at_kw("new") {
+                let nspan = self.span();
+                self.advance();
+                let t = self.parse_type()?;
+                let args = if self.at_op("(") { self.parse_args()? } else { Vec::new() };
+                ty = Some(t.clone());
+                init = Some(Expr::new(ExprKind::New(t, args), nspan));
+            } else {
+                ty = Some(self.parse_type()?);
+            }
+        }
+        if self.eat_op("=") {
+            init = Some(self.parse_expr()?);
+        }
         self.end_stmt()?;
         Ok(FieldDecl { name, name_span, ty, init, is_const, resolved: Ty::Unknown })
     }
@@ -952,6 +1120,7 @@ impl Parser {
         } else {
             self.expect_ident()?.0
         };
+        let type_params = self.parse_type_params()?;
         let mut params = Vec::new();
         if self.eat_op("(") {
             if !self.at_op(")") {
@@ -973,7 +1142,7 @@ impl Parser {
             self.expect_end(if is_sub { "Sub" } else { "Function" })?;
             b
         };
-        Ok(FuncDecl { name, span, params, ret, is_sub, private: false, body, qname: String::new(), param_tys: Vec::new(), ret_ty: Ty::Unknown })
+        Ok(FuncDecl { name, span, params, ret, is_sub, private: false, type_params, body, qname: String::new(), param_tys: Vec::new(), ret_ty: Ty::Unknown })
     }
 
     // ---------- expressions ----------
@@ -1108,6 +1277,23 @@ impl Parser {
                 }
                 Ok(Expr::new(ExprKind::Interp(out), span))
             }
+            Tok::Ident(n) if matches!(n.to_lowercase().as_str(), "ctype" | "directcast" | "trycast") && matches!(self.peek_at(1), Tok::Op("(")) => {
+                let is_try = n.eq_ignore_ascii_case("trycast");
+                self.advance();
+                self.advance();
+                let e = self.parse_expr()?;
+                self.expect_op(",")?;
+                let t = self.parse_type()?;
+                self.expect_op(")")?;
+                Ok(Expr::new(ExprKind::Cast(Box::new(e), t, is_try), span))
+            }
+            Tok::Kw("typeof") => {
+                self.advance();
+                let e = self.parse_bp(11)?;
+                self.expect_kw("is")?;
+                let t = self.parse_type()?;
+                Ok(Expr::new(ExprKind::TypeOf(Box::new(e), t), span))
+            }
             Tok::Ident(n) => {
                 self.advance();
                 let raw = self.toks[self.pos - 1].raw.clone();
@@ -1140,7 +1326,7 @@ impl Parser {
                 self.advance();
                 Ok(Expr::new(ExprKind::Ident("MyBase".to_string()), span))
             }
-            Tok::Kw("function") | Tok::Kw("sub") => self.not_implemented("Lambda expressions"),
+            Tok::Kw("function") | Tok::Kw("sub") => self.parse_lambda(),
             Tok::Kw("await") => self.not_implemented("Async/Await"),
             Tok::Op("(") => {
                 self.advance();

@@ -35,7 +35,7 @@ pub const KEYWORDS: &[&str] = &[
     "private", "protected", "friend", "class", "interface", "structure", "enum", "new", "try", "catch",
     "finally", "throw", "and", "or", "not", "xor", "andalso", "orelse", "mod", "true", "false",
     "nothing", "print", "async", "await", "inherits", "implements", "overridable", "overrides",
-    "mustinherit", "mustoverride", "shared", "property", "me", "mybase",
+    "mustinherit", "mustoverride", "shared", "property", "me", "mybase", "delegate", "typeof", "using",
 ];
 
 fn keyword(lower: &str) -> Option<&'static str> {

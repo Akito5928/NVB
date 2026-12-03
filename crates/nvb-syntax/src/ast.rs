@@ -32,6 +32,10 @@ pub enum Ty {
     Stack(Box<Ty>),
     /// A user-defined enumeration (declared spelling).
     Enum(String),
+    /// Function/delegate type: parameter types and return type (`Unit` for Sub/Action).
+    Func(Vec<Ty>, Box<Ty>),
+    /// A type parameter inside a generic declaration.
+    Param(String),
 }
 
 impl Ty {
@@ -88,6 +92,17 @@ impl fmt::Display for Ty {
             Ty::Pair(k, v) => write!(f, "KeyValuePair<{}, {}>", k, v),
             Ty::Class(n) => write!(f, "{}", n),
             Ty::Enum(n) => write!(f, "{}", n),
+            Ty::Param(n) => write!(f, "{}", n),
+            Ty::Func(ps, r) => {
+                let list: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
+                if matches!(**r, Ty::Unit) {
+                    if list.is_empty() { write!(f, "Action") } else { write!(f, "Action<{}>", list.join(", ")) }
+                } else {
+                    let mut l = list;
+                    l.push(r.to_string());
+                    write!(f, "Func<{}>", l.join(", "))
+                }
+            }
             Ty::Set(t) => write!(f, "Set<{}>", t),
             Ty::Queue(t) => write!(f, "Queue<{}>", t),
             Ty::Stack(t) => write!(f, "Stack<{}>", t),
@@ -166,6 +181,8 @@ pub enum StmtKind {
     Namespace(NamespaceDecl),
     Class(ClassDecl),
     Enum(EnumDecl),
+    Delegate(DelegateDecl),
+    Using(UsingStmt),
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +286,7 @@ pub struct FuncDecl {
     pub ret: Option<TypeRef>,
     pub is_sub: bool,
     pub private: bool,
+    pub type_params: Vec<TypeParam>,
     pub body: Vec<Stmt>,
     /// Set by the checker.
     pub qname: String,
@@ -363,6 +381,11 @@ pub enum ExprKind {
     Call(Box<Expr>, Vec<Arg>),
     ArrayLit(Vec<Expr>),
     New(TypeRef, Vec<Arg>),
+    Lambda(Box<LambdaDecl>),
+    /// `TypeOf expr Is Type`
+    TypeOf(Box<Expr>, TypeRef),
+    /// `CType(expr, Type)` / `DirectCast` (false) and `TryCast` (true)
+    Cast(Box<Expr>, TypeRef, bool),
     // ---- produced by the checker (resolved forms) ----
     /// Module-level or top-level variable, by qualified lowercase name.
     Global(String),
@@ -377,6 +400,8 @@ pub enum ExprKind {
     Prop(Box<Expr>, String, bool),
     NewObj(String, Vec<Expr>),
     Convert(Box<Expr>, Ty),
+    /// Call a function value (lambda, delegate).
+    CallValue(Box<Expr>, Vec<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -432,6 +457,7 @@ pub struct ClassDecl {
     pub is_abstract: bool,
     pub base: Option<TypeRef>,
     pub implements: Vec<TypeRef>,
+    pub type_params: Vec<TypeParam>,
     pub members: Vec<Member>,
 }
 
@@ -449,4 +475,38 @@ pub struct EnumDecl {
     pub underlying: Option<TypeRef>,
     pub flags: bool,
     pub members: Vec<EnumMember>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TypeParam {
+    pub name: String,
+    pub constraint: Option<TypeRef>,
+    pub new_constraint: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct LambdaDecl {
+    pub params: Vec<Param>,
+    pub ret: Option<TypeRef>,
+    pub is_sub: bool,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+    /// Set by the checker.
+    pub param_tys: Vec<Ty>,
+    pub ret_ty: Ty,
+}
+
+#[derive(Debug, Clone)]
+pub struct DelegateDecl {
+    pub name: String,
+    pub span: Span,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeRef>,
+    pub is_sub: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct UsingStmt {
+    pub decl: DimDecl,
+    pub body: Vec<Stmt>,
 }

@@ -82,6 +82,14 @@ pub enum Op {
     Print(u32),
     /// allocate an object of runtime class N (all fields at their defaults)
     NewObject(u32),
+    /// wrap the top value in a shared cell (captured variable)
+    MakeCell,
+    LoadCell(u32),
+    StoreCell(u32),
+    /// function index, number of captured cells on the stack
+    MakeClosure(u32, u32),
+    /// call the closure below the N arguments
+    CallValue(u32),
     /// set field by name index: stack = object, value
     SetProp(u32),
 }
@@ -100,6 +108,8 @@ pub struct ClassRt {
     pub name: String,
     pub field_names: Vec<String>,
     pub field_defaults: Vec<Const>,
+    /// lowercase names of every base class and interface
+    pub ancestors: Vec<String>,
     /// lowercase method name -> function index (inherited methods included)
     pub methods: std::collections::HashMap<String, u32>,
 }
@@ -135,6 +145,7 @@ pub fn disassemble(bc: &Bytecode) -> String {
                 Op::CallBuiltin(n, _) | Op::CallMethod(n, _) | Op::GetProp(n) | Op::SetProp(n) | Op::NewObj(n, _) | Op::ExcIsA(n) => {
                     format!("   ; {}", bc.names[*n as usize])
                 }
+                Op::MakeClosure(f2, _) => format!("   ; {}", bc.functions[*f2 as usize].name),
                 Op::NewObject(c) => format!("   ; {}", bc.classes[*c as usize].name),
                 Op::Call(f2, _) => format!("   ; {}", bc.functions[*f2 as usize].name),
                 Op::LoadGlobal(g) | Op::StoreGlobal(g) => format!("   ; {}", bc.global_names[*g as usize]),

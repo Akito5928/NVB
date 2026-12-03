@@ -24,6 +24,44 @@ fn words(code: &str) -> Vec<String> {
     code.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
 }
 
+/// `... = Function(x As Integer)` / `Sub()` at the end of a line opens a multi-line lambda body.
+fn is_lambda_header(code: &str) -> bool {
+    let lc = code.to_lowercase();
+    for pat in ["function(", "sub("] {
+        let Some(i) = lc.rfind(pat) else { continue };
+        if i > 0 {
+            let prev = lc[..i].chars().next_back().unwrap();
+            if prev.is_alphanumeric() || prev == '_' {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        let open = i + pat.len() - 1;
+        let mut depth = 0;
+        let mut close = None;
+        for (k, ch) in lc[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + k);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(j) = close else { continue };
+        let rest = lc[j + 1..].trim();
+        if rest.is_empty() || (rest.starts_with("as ") && rest[3..].split_whitespace().count() == 1) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn format_source(src: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut stack: Vec<(Kind, usize)> = Vec::new();
@@ -77,7 +115,8 @@ pub fn format_source(src: &str) -> String {
                 let bodyless = ws.iter().any(|w| w == "mustoverride");
                 let opens = match w1 {
                     "sub" | "function" if in_iface || bodyless => false,
-                    "sub" | "function" | "module" | "namespace" | "class" | "interface" | "while" | "for" | "do" | "try" | "select" => true,
+                    "sub" | "function" | "module" | "namespace" | "class" | "interface" | "while" | "for" | "do" | "try" | "select" | "using" | "enum" => true,
+                    _ if is_lambda_header(code) => true,
                     "if" => lc.trim_end().ends_with("then") && lc.trim_end().len() > 4 && {
                         let b = lc.trim_end().as_bytes();
                         let n = b.len();
@@ -135,6 +174,14 @@ mod tests {
         let src = "Interface I\nSub Go()\nFunction F() As Integer\nEnd Interface\nClass C\nPublic MustOverride Sub X()\nPublic Sub Y()\nEnd Sub\nEnd Class\n";
         let want = "Interface I\n    Sub Go()\n    Function F() As Integer\nEnd Interface\nClass C\n    Public MustOverride Sub X()\n    Public Sub Y()\n    End Sub\nEnd Class\n";
         assert_eq!(format_source(src), want);
+    }
+
+    #[test]
+    fn multiline_lambda_bodies_are_indented() {
+        let src = "Dim f = Function(x As Integer)\nReturn x\nEnd Function\nPrint 1\n";
+        assert_eq!(format_source(src), "Dim f = Function(x As Integer)\n    Return x\nEnd Function\nPrint 1\n");
+        let one = "Dim g = Function(x) x * 2\nPrint 2\n";
+        assert_eq!(format_source(one), one);
     }
 
     #[test]

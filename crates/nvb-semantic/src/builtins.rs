@@ -246,6 +246,10 @@ pub fn method_sig(recv: &Ty, name: &str) -> Option<MethodSig> {
                 "indexof" => m(vec![t], 1, Integer),
                 "clear" | "sort" | "reverse" => m(vec![], 0, Unit),
                 "toarray" => m(vec![], 0, Array(Box::new(t))),
+                "foreach" => m(vec![Func(vec![t], Box::new(Unit))], 1, Unit),
+                "where" => m(vec![Func(vec![t.clone()], Box::new(Boolean))], 1, List(Box::new(t))),
+                "select" => m(vec![Func(vec![t], Box::new(Unknown))], 1, List(Box::new(Unknown))),
+                "any" | "all" => m(vec![Func(vec![t], Box::new(Boolean))], 1, Boolean),
                 _ => None,
             }
         }
@@ -295,6 +299,10 @@ pub fn method_sig(recv: &Ty, name: &str) -> Option<MethodSig> {
             match name {
                 "contains" => m(vec![t], 1, Boolean),
                 "indexof" => m(vec![t], 1, Integer),
+                "foreach" => m(vec![Func(vec![t], Box::new(Unit))], 1, Unit),
+                "where" => m(vec![Func(vec![t.clone()], Box::new(Boolean))], 1, List(Box::new(t))),
+                "select" => m(vec![Func(vec![t], Box::new(Unknown))], 1, List(Box::new(Unknown))),
+                "any" | "all" => m(vec![Func(vec![t], Box::new(Boolean))], 1, Boolean),
                 _ => None,
             }
         }

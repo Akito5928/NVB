@@ -218,3 +218,74 @@ fn no_old_project_names_in_cli_output() {
     assert!(!text.contains("next vba"));
     assert!(text.contains("next visualbasic"));
 }
+
+#[test]
+fn lambda_and_generic_diagnostics() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("lam_notype", "Dim f = Function(x) x\n", "NVB2010"),
+        ("lam_wrong", "Dim f As Func(Of Integer, Integer) = Function(x As String) x\n", "NVB2020"),
+        ("func_args", "Dim f As Func(Of Integer, Integer) = Function(x) x\nPrint f(1, 2)\n", "NVB2050"),
+        ("gen_constraint", "Interface I\n    Sub Go()\nEnd Interface\nClass A\nEnd Class\nFunction F(Of T As I)(x As T) As T\n    Return x\nEnd Function\nDim a As New A()\nPrint F(a)\n", "NVB2083"),
+        ("gen_infer", "Function Make(Of T)() As T\n    Return Nothing\nEnd Function\nPrint Make()\n", "NVB2012"),
+        ("gen_arity", "Class Box(Of T)\n    Public V As T\nEnd Class\nDim b As New Box(Of Integer, String)()\n", "NVB2002"),
+        ("gen_noargs", "Class Box(Of T)\n    Public V As T\nEnd Class\nDim b As Box\n", "NVB2002"),
+        ("gen_member", "Class Box(Of T)\n    Public V As T\nEnd Class\nDim b As New Box(Of Integer)()\nb.V = \"x\"\n", "NVB2020"),
+        ("lam_noreturn", "Dim f = Function(x As Integer)\n    Print x\nEnd Function\n", "NVB2012"),
+    ];
+    for (name, src, needle) in cases {
+        let (_, err, ok) = run_src(name, src);
+        assert!(!ok, "{} should fail", name);
+        assert!(err.contains(needle), "{}: expected '{}' in:\n{}", name, needle, err);
+    }
+}
+
+#[test]
+fn closures_share_variables_and_instances_are_independent() {
+    let src = "Function MakeCounter() As Func(Of Integer)\n    Dim c = 0\n    Return Function()\n        c += 1\n        Return c\n    End Function\nEnd Function\nDim a = MakeCounter()\nDim b = MakeCounter()\nPrint a(), a(), b()\nDim total = 0\nDim add = Sub(n As Integer)\n    total += n\nEnd Sub\nadd(2)\nadd(3)\nPrint total\n";
+    let (out, err, ok) = run_src("closure", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "1 2 1\n5\n");
+}
+
+#[test]
+fn closure_capturing_me_inside_a_method() {
+    let src = "Class C\n    Public N As Integer = 10\n    Public Function Adder() As Func(Of Integer, Integer)\n        Return Function(x As Integer) x + N\n    End Function\nEnd Class\nDim c As New C()\nDim f = c.Adder()\nc.N = 100\nPrint f(1)\n";
+    let (out, err, ok) = run_src("closure_me", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "101\n");
+}
+
+#[test]
+fn generic_instances_are_distinct_types() {
+    let src = "Class Box(Of T)\n    Public V As T\nEnd Class\nDim a As New Box(Of Integer)()\nDim b As Box(Of String) = a\n";
+    let (_, err, ok) = run_src("gen_types", src);
+    assert!(!ok);
+    assert!(err.contains("NVB2020"), "{}", err);
+}
+
+#[test]
+fn exceptions_thrown_inside_lambdas_are_catchable() {
+    let src = "Dim f = Function(x As Integer) 10 \\ x\nTry\n    Print f(0)\nCatch ex As DivideByZeroException\n    Print \"caught\"\nEnd Try\n";
+    let (out, err, ok) = run_src("lam_exc", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "caught\n");
+}
+
+#[test]
+fn cast_and_using_diagnostics_and_semantics() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("cast_unrelated", "Class A\nEnd Class\nClass B\nEnd Class\nDim a As New A()\nDim b = CType(a, B)\n", "NVB2084"),
+        ("typeof_int", "Dim x As Integer = 1\nPrint TypeOf x Is Integer\n", "NVB2084"),
+        ("using_nodispose", "Class A\nEnd Class\nUsing a = New A()\n    Print 1\nEnd Using\n", "NVB2085"),
+        ("using_noinit", "Using a As Integer\nEnd Using\n", "NVB1033"),
+    ];
+    for (name, src, needle) in cases {
+        let (_, err, ok) = run_src(name, src);
+        assert!(!ok, "{} should fail", name);
+        assert!(err.contains(needle), "{}: expected '{}' in:\n{}", name, needle, err);
+    }
+    let src = "Class R\n    Implements IDisposable\n    Public Sub Dispose()\n        Print \"d\"\n    End Sub\nEnd Class\nFunction F() As Integer\n    Using r = New R()\n        Return 1\n    End Using\nEnd Function\nPrint F()\nTry\n    Using r2 = New R()\n        Throw New Exception(\"x\")\n    End Using\nCatch ex As Exception\n    Print ex.Message\nEnd Try\n";
+    let (out, err, ok) = run_src("using_flow", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "d\n1\nd\nx\n");
+}

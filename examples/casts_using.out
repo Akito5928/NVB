@@ -1,0 +1,23 @@
+a is a Dog
+False True True
+Rex barks
+True
+Rex barks
+cast failed: Unable to cast object of type 'Dog' to type 'Cat'
+True False
+4 13 2.5
+open 1
+use 1
+close 1
+open 2
+open 3
+use 3
+close 3
+use 2
+close 2
+open 4
+close 4
+caught boom
+open 5
+close 5
+99

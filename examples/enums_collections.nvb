@@ -1,16 +1,16 @@
 Public Enum Direction
-North
-South
-East = 10
-West
+    North
+    South
+    East = 10
+    West
 End Enum
 
 <Flags>
 Public Enum Permission
-None = 0
-Read
-Write
-Execute
+    None = 0
+    Read
+    Write
+    Execute
 End Enum
 
 Dim d As Direction = Direction.East

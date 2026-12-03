@@ -1,0 +1,107 @@
+Public Class Box(Of T)
+    Private value As T
+
+    Public Sub New(item As T)
+        value = item
+    End Sub
+
+    Public Function GetValue() As T
+        Return value
+    End Function
+
+    Public Sub SetValue(item As T)
+        value = item
+    End Sub
+End Class
+
+Dim box As New Box(Of String)("Hello")
+Print box.GetValue()
+box.SetValue("World")
+Print box.GetValue()
+Dim nbox As New Box(Of Integer)(41)
+nbox.SetValue(nbox.GetValue() + 1)
+Print nbox.GetValue()
+
+Public Class Pair(Of K, V)
+    Public Key As K
+    Public Value As V
+    Public Sub New(key As K, value As V)
+        Me.Key = key
+        Me.Value = value
+    End Sub
+    Public Overrides Function ToString() As String
+        Return $"({Key}, {Value})"
+    End Function
+End Class
+Dim p As New Pair(Of String, Integer)("age", 30)
+Print p
+Dim nested As New Box(Of Pair(Of String, Integer))(p)
+Print nested.GetValue().Value
+
+Public Class Stack2(Of T)
+    Private items As New List(Of T)()
+    Public Sub Push(item As T)
+        items.Add(item)
+    End Sub
+    Public Function Pop() As T
+        Dim last = items(items.Count - 1)
+        items.RemoveAt(items.Count - 1)
+        Return last
+    End Function
+    Public Function Count() As Integer
+        Return items.Count
+    End Function
+End Class
+Dim s As New Stack2(Of Double)()
+s.Push(1.5)
+s.Push(2.5)
+Print s.Pop(), s.Count()
+
+Function First(Of T)(items As Array(Of T)) As T
+    Return items(0)
+End Function
+Print First([10, 20, 30]), First(["a", "b"])
+
+Function Swap(Of A, B)(x As A, y As B) As Pair(Of B, A)
+    Return New Pair(Of B, A)(y, x)
+End Function
+Print Swap(1, "one")
+
+Function Map(Of T, R)(items As List(Of T), f As Func(Of T, R)) As List(Of R)
+    Dim out As New List(Of R)()
+    For Each i In items
+        out.Add(f(i))
+    Next
+    Return out
+End Function
+Dim nums As New List(Of Integer)()
+nums.Add(1)
+nums.Add(2)
+nums.Add(3)
+Print Map(nums, Function(x) x * 10)
+Print Map(nums, Function(x) "#" & x)
+
+Public Interface IShape
+    Function Area() As Double
+End Interface
+Public Class Sq
+    Implements IShape
+    Public Side As Double = 3
+    Public Function Area() As Double
+        Return Side * Side
+    End Function
+End Class
+Function Biggest(Of T As IShape)(a As T, b As T) As T
+    If a.Area() >= b.Area() Then Return a
+    Return b
+End Function
+Dim s1 As New Sq()
+Dim s2 As New Sq()
+s2.Side = 5
+Print Biggest(s1, s2).Area()
+
+Public Class Repo(Of T As New)
+    Public Function Create() As T
+        Return New T()
+    End Function
+End Class

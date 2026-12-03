@@ -57,6 +57,9 @@ impl Checker {
         let mut decls = Vec::new();
         class_decls(stmts, &mut decls);
         for c in decls {
+            if !c.type_params.is_empty() {
+                continue;
+            }
             let l = lower(&c.name);
             if self.classes.contains_key(&l) || self.modules.contains_key(&l) {
                 self.err("NVB2003", c.span, format!("'{}' is already declared", c.name));
@@ -88,20 +91,34 @@ impl Checker {
             }
             let mut base = None;
             if let Some(tr) = &c.base {
-                match self.classes.get(&lower(&tr.name)) {
-                    None => self.err("NVB2001", tr.span, format!("unknown type '{}'", tr.name)),
-                    Some(b) if b.is_interface => {
-                        self.err_hint("NVB2078", tr.span, format!("'{}' is an interface and cannot be inherited by a class", tr.name), "use 'Implements' instead of 'Inherits'")
+                let tr = tr.clone();
+                match self.resolve_type(&tr) {
+                    Ty::Class(n) => {
+                        let b = self.classes[&lower(&n)].clone();
+                        if b.is_interface {
+                            self.err_hint("NVB2078", tr.span, format!("'{}' is an interface and cannot be inherited by a class", tr.name), "use 'Implements' instead of 'Inherits'");
+                        } else {
+                            base = Some(b.lname.clone());
+                        }
                     }
-                    Some(b) => base = Some(b.lname.clone()),
+                    Ty::Unknown => {}
+                    _ => self.err("NVB2078", tr.span, format!("'{}' cannot be used as a base class", tr.name)),
                 }
             }
             let mut ifaces = Vec::new();
             for tr in &c.implements {
-                match self.classes.get(&lower(&tr.name)) {
-                    None => self.err("NVB2001", tr.span, format!("unknown type '{}'", tr.name)),
-                    Some(i) if !i.is_interface => self.err("NVB2078", tr.span, format!("'{}' is not an interface", tr.name)),
-                    Some(i) => ifaces.push(i.lname.clone()),
+                let tr = tr.clone();
+                match self.resolve_type(&tr) {
+                    Ty::Class(n) => {
+                        let i = self.classes[&lower(&n)].clone();
+                        if !i.is_interface {
+                            self.err("NVB2078", tr.span, format!("'{}' is not an interface", tr.name));
+                        } else {
+                            ifaces.push(i.lname.clone());
+                        }
+                    }
+                    Ty::Unknown => {}
+                    _ => self.err("NVB2078", tr.span, format!("'{}' is not an interface", tr.name)),
                 }
             }
             let info = self.classes.get_mut(&l).unwrap();
@@ -249,6 +266,10 @@ impl Checker {
                         );
                     }
                     MemberKind::Method(f) => {
+                        if !f.type_params.is_empty() {
+                            self.err_hint("NVB2090", f.span, format!("generic method '{}' is not implemented yet", f.name), "declare a generic Function at module level instead, or make the class generic");
+                            continue;
+                        }
                         let is_ctor = f.name.eq_ignore_ascii_case("new");
                         let l = lower(&f.name);
                         if is_ctor && is_iface {
@@ -442,7 +463,7 @@ impl Checker {
         self.cur_class = Some(lc.to_string());
         self.in_shared = shared;
         self.cur_module = None;
-        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub });
+        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub, infer: false, rets: Vec::new() });
         self.loops.clear();
         self.push();
         if !shared {

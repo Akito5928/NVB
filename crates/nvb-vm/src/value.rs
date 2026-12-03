@@ -36,6 +36,12 @@ pub struct Object {
     pub fields: Vec<Value>,
 }
 
+#[derive(Debug)]
+pub struct Closure {
+    pub func: usize,
+    pub caps: Vec<Rc<RefCell<Value>>>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Value {
     Nothing,
@@ -52,6 +58,8 @@ pub enum Value {
     Pair(Rc<(Value, Value)>),
     Iter(Rc<RefCell<IterState>>),
     Obj(Rc<RefCell<Object>>),
+    Cell(Rc<RefCell<Value>>),
+    Closure(Rc<Closure>),
 }
 
 /// Runtime error that becomes an NVB exception.
@@ -155,6 +163,8 @@ impl Value {
             Value::Pair(p) => format!("[{}, {}]", p.0.display(), p.1.display()),
             Value::Iter(_) => "<iterator>".into(),
             Value::Obj(o) => o.borrow().name.to_string(),
+            Value::Cell(c) => c.borrow().display(),
+            Value::Closure(_) => "<function>".into(),
         }
     }
 
@@ -199,6 +209,7 @@ pub fn equals(a: &Value, b: &Value) -> bool {
         (Value::Dict(x), Value::Dict(y)) => Rc::ptr_eq(x, y),
         (Value::Exc(x), Value::Exc(y)) => Rc::ptr_eq(x, y),
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
+        (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
         (Value::Pair(x), Value::Pair(y)) => equals(&x.0, &y.0) && equals(&x.1, &y.1),
         _ => compare(a, b) == Some(Ordering::Equal),
     }

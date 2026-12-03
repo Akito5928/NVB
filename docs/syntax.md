@@ -83,6 +83,28 @@ Dim q As New Queue<String>() : Dim s As New Set<Integer>() : Dim st As New Stack
 Enum values convert to integers with `CInt(e)`; integers convert back with `EnumName.FromValue(n)` (not range-checked);
 `EnumName.Parse("Name")` is case-insensitive. Iterating a `Stack` yields insertion order.
 
+## Lambdas, generics, casts, Using
+```vb
+Dim square = Function(x As Integer) x * x
+Dim greet = Sub(name As String)
+    Print "Hello, " & name
+End Sub
+Delegate Function Transformer(x As Integer) As Integer
+Dim f As Func(Of Integer, Integer) = Function(x) x + 1       ' parameter types inferred from the target type
+
+Public Class Box(Of T As IComparable)                         ' constraints: As Type / As New
+    Public Value As T
+End Class
+Function Map(Of T, R)(items As List(Of T), f As Func(Of T, R)) As List(Of R)
+
+If TypeOf a Is Dog Then Print CType(a, Dog).Name
+Dim d = TryCast(a, Dog)                                       ' Dog? (Nothing when it does not match)
+Using r = New Resource()                                      ' Resource Implements IDisposable
+    r.Use()
+End Using
+```
+Both `List<T>` and `List(Of T)` spellings are accepted.
+
 ## Not implemented (parse error NVB1090 / semantic NVB2090-2091)
-Structure, generics, lambdas/closures, Async/Await, ByRef, ParamArray, Decimal, DateTime,
+Structure, Async/Await, ByRef, ParamArray, Decimal, DateTime,
 TimeSpan, Set/Queue/Stack.

@@ -289,6 +289,63 @@ impl Vm {
         }
     }
 
+    fn call_value_sync(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RtErr> {
+        match f {
+            Value::Closure(c) => {
+                let mut all: Vec<Value> = c.caps.iter().map(|cap| Value::Cell(cap.clone())).collect();
+                all.extend(args);
+                self.call_sync(c.func, all)
+            }
+            Value::Nothing => rt("NullReferenceException", "a function value is Nothing"),
+            _ => rt("InvalidCastException", "this value is not callable"),
+        }
+    }
+
+    /// List/Array methods that take a function: ForEach, Where, Select, Any, All.
+    fn functional_method(&mut self, name: &str, items: Vec<Value>, f: Value) -> Result<Option<Value>, RtErr> {
+        Ok(Some(match name {
+            "foreach" => {
+                for i in items {
+                    self.call_value_sync(&f, vec![i])?;
+                }
+                Value::Nothing
+            }
+            "where" => {
+                let mut out = Vec::new();
+                for i in items {
+                    if let Value::Bool(true) = self.call_value_sync(&f, vec![i.clone()])? {
+                        out.push(i);
+                    }
+                }
+                Value::list(out)
+            }
+            "select" => {
+                let mut out = Vec::new();
+                for i in items {
+                    out.push(self.call_value_sync(&f, vec![i])?);
+                }
+                Value::list(out)
+            }
+            "any" | "all" => {
+                let want_any = name == "any";
+                let mut result = !want_any;
+                for i in items {
+                    let b = matches!(self.call_value_sync(&f, vec![i])?, Value::Bool(true));
+                    if want_any && b {
+                        result = true;
+                        break;
+                    }
+                    if !want_any && !b {
+                        result = false;
+                        break;
+                    }
+                }
+                Value::Bool(result)
+            }
+            _ => return Ok(None),
+        }))
+    }
+
     /// Run a function to completion from inside an instruction (used for ToString).
     fn call_sync(&mut self, func: usize, args: Vec<Value>) -> Result<Value, RtErr> {
         let depth = self.frames.len();
@@ -318,6 +375,24 @@ impl Vm {
                     }
                 }
             }
+        }
+    }
+
+    fn is_instance(&self, v: &Value, target: &str) -> bool {
+        match v {
+            Value::Obj(o) => {
+                let o = o.borrow();
+                let own = self.bc.classes[o.class].name.to_lowercase();
+                own == target || self.bc.classes[o.class].ancestors.iter().any(|a| a == target)
+            }
+            Value::Int(_) => matches!(target, "integer" | "short" | "byte"),
+            Value::Long(_) => target == "long",
+            Value::Double(_) => matches!(target, "double" | "single"),
+            Value::Str(_) => target == "string",
+            Value::Bool(_) => target == "boolean",
+            Value::Char(_) => target == "char",
+            Value::Exc(e) => target == "exception" || e.kind.eq_ignore_ascii_case(target) || crate::builtins::exc_is_a(&e.kind, target),
+            _ => false,
         }
     }
 
@@ -551,6 +626,23 @@ impl Vm {
                     args
                 };
                 let r = match name.as_str() {
+                    "TypeOf" => Value::Bool(self.is_instance(&args[0], &args[1].display())),
+                    "TryCast" => {
+                        if self.is_instance(&args[0], &args[1].display()) { args[0].clone() } else { Value::Nothing }
+                    }
+                    "CastCheck" => {
+                        if args.len() < 2 || matches!(args[0], Value::Nothing) || self.is_instance(&args[0], &args[1].display()) {
+                            args[0].clone()
+                        } else {
+                            let from = match &args[0] {
+                                Value::Obj(o) => o.borrow().name.to_string(),
+                                other => format!("{:?}", other).split('(').next().unwrap_or("value").to_string(),
+                            };
+                            let want = args[1].display();
+                            let want = self.bc.classes.iter().find(|c| c.name.to_lowercase() == want).map(|c| c.name.clone()).unwrap_or(want);
+                            return rt("InvalidCastException", format!("Unable to cast object of type '{}' to type '{}'", from, want));
+                        }
+                    }
                     "Enum.ToString" => self.enum_to_string(&args)?,
                     "Enum.Parse" => self.enum_parse(&args)?,
                     _ => call_builtin(&name, args, &mut *self.out)?,
@@ -581,6 +673,13 @@ impl Vm {
                 let args = self.pop_n(argc as usize);
                 let recv = self.pop();
                 let name = self.bc.names[n as usize].clone();
+                if let (Value::List(l) | Value::Array(l), true) = (&recv, matches!(name.as_str(), "foreach" | "where" | "select" | "any" | "all")) {
+                    let items = l.borrow().clone();
+                    if let Some(r) = self.functional_method(&name, items, args[0].clone())? {
+                        self.stack.push(r);
+                        return Ok(false);
+                    }
+                }
                 let r = call_method(&name, recv, args)?;
                 self.stack.push(r);
             }
@@ -709,6 +808,52 @@ impl Vm {
                     _ => false,
                 };
                 self.stack.push(Value::Bool(r));
+            }
+            Op::MakeCell => {
+                let v = self.pop();
+                self.stack.push(Value::Cell(Rc::new(RefCell::new(v))));
+            }
+            Op::LoadCell(s) => {
+                let v = match &self.stack[base + s as usize] {
+                    Value::Cell(c) => c.borrow().clone(),
+                    other => other.clone(),
+                };
+                self.stack.push(v);
+            }
+            Op::StoreCell(s) => {
+                let v = self.pop();
+                match &self.stack[base + s as usize] {
+                    Value::Cell(c) => *c.borrow_mut() = v,
+                    _ => self.stack[base + s as usize] = v,
+                }
+            }
+            Op::MakeClosure(f, n) => {
+                let cells = self.pop_n(n as usize);
+                let caps = cells
+                    .into_iter()
+                    .map(|c| match c {
+                        Value::Cell(rc) => rc,
+                        other => Rc::new(RefCell::new(other)),
+                    })
+                    .collect();
+                self.stack.push(Value::Closure(Rc::new(Closure { func: f as usize, caps })));
+            }
+            Op::CallValue(argc) => {
+                let idx = self.stack.len() - argc as usize - 1;
+                let callee = self.stack.remove(idx);
+                match callee {
+                    Value::Closure(c) => {
+                        if self.frames.len() >= MAX_FRAMES {
+                            return rt("InvalidOperationException", "stack overflow: recursion is too deep");
+                        }
+                        for (k, cap) in c.caps.iter().enumerate() {
+                            self.stack.insert(idx + k, Value::Cell(cap.clone()));
+                        }
+                        self.push_frame(c.func, argc as usize + c.caps.len());
+                    }
+                    Value::Nothing => return rt("NullReferenceException", "a function value is Nothing"),
+                    _ => return rt("InvalidCastException", "this value is not callable"),
+                }
             }
             Op::NewObject(ci) => {
                 let name: Rc<str> = Rc::from(self.bc.classes[ci as usize].name.as_str());

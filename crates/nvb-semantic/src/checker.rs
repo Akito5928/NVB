@@ -3,6 +3,7 @@ use nvb_syntax::*;
 use std::collections::{HashMap, HashSet};
 
 mod classes;
+mod generics;
 use classes::*;
 
 #[derive(Clone)]
@@ -58,6 +59,9 @@ enum PathKind {
 struct FuncCtx {
     ret: Ty,
     is_sub: bool,
+    /// lambda whose return type is inferred from its Return statements
+    infer: bool,
+    rets: Vec<Ty>,
 }
 
 struct Checker {
@@ -73,6 +77,11 @@ struct Checker {
     imports: HashSet<String>,
     narrowed_globals: HashSet<String>,
     enums: HashMap<String, EnumInfo>,
+    generic_classes: HashMap<String, ClassDecl>,
+    generic_funcs: HashMap<String, (FuncDecl, Option<String>)>,
+    pending: Vec<(Stmt, Option<String>)>,
+    delegates: HashMap<String, Ty>,
+    tparams: HashSet<String>,
     classes: HashMap<String, ClassInfo>,
     cur_class: Option<String>,
     in_shared: bool,
@@ -107,6 +116,7 @@ fn assignable(from: &Ty, to: &Ty) -> bool {
         return true;
     }
     match (from, to) {
+        (Ty::Func(pa, ra), Ty::Func(pb, rb)) => pa == pb && (ra == rb || matches!(**ra, Ty::Unknown) || matches!(**rb, Ty::Unknown)),
         (Ty::Unit, _) => false,
         (_, Ty::Object) | (_, Ty::Variant) => true,
         (Ty::Null, Ty::Nullable(_)) => true,
@@ -186,6 +196,7 @@ fn always_returns(stmts: &[Stmt]) -> bool {
         Some(StmtKind::Select(s)) => {
             s.else_body.as_ref().map_or(false, |b| always_returns(b)) && s.cases.iter().all(|c| always_returns(&c.body))
         }
+        Some(StmtKind::Using(u)) => always_returns(&u.body),
         Some(StmtKind::Try(t)) => {
             (always_returns(&t.body) && t.catches.iter().all(|c| always_returns(&c.body)))
                 || t.finally.as_ref().map_or(false, |f| always_returns(f))
@@ -239,6 +250,22 @@ impl Checker {
                 let inner = self.resolve_type(&t.args[0]);
                 if name == "array" { Ty::Array(Box::new(inner)) } else { Ty::List(Box::new(inner)) }
             }
+            "func" | "action" => {
+                let mut tys = Vec::new();
+                for a in &t.args {
+                    tys.push(self.resolve_type(a));
+                }
+                if name == "func" {
+                    if tys.is_empty() {
+                        self.err("NVB2002", t.span, "'Func' needs at least one type argument: the last one is the return type");
+                        return Ty::Unknown;
+                    }
+                    let ret = tys.pop().unwrap();
+                    Ty::Func(tys, Box::new(ret))
+                } else {
+                    Ty::Func(tys, Box::new(Ty::Unit))
+                }
+            }
             "set" | "queue" | "stack" => {
                 if t.args.len() != 1 {
                     self.err("NVB2002", t.span, format!("'{}' needs exactly one type argument, e.g. {}<Integer>", t.name, t.name));
@@ -276,7 +303,23 @@ impl Checker {
                 return Ty::Unknown;
             }
             _ => {
-                if let Some(ei) = self.enums.get(&lower(&t.name)) {
+                if self.tparams.contains(&lower(&t.name)) {
+                    Ty::Param(t.name.clone())
+                } else if self.generic_classes.contains_key(&lower(&t.name)) {
+                    if t.args.is_empty() {
+                        self.err_hint("NVB2002", t.span, format!("generic type '{}' needs type arguments", t.name), format!("write {}(Of <Type>)", t.name));
+                        return Ty::Unknown;
+                    }
+                    let mut targs = Vec::new();
+                    for a in &t.args {
+                        targs.push(self.resolve_type(a));
+                    }
+                    let l = lower(&t.name);
+                    let inst = self.instantiate_class(&l, targs, t.span);
+                    return if t.nullable && !matches!(inst, Ty::Unknown) { Ty::Nullable(Box::new(inst)) } else { inst };
+                } else if let Some(d) = self.delegates.get(&lower(&t.name)) {
+                    d.clone()
+                } else if let Some(ei) = self.enums.get(&lower(&t.name)) {
                     Ty::Enum(ei.name.clone())
                 } else if let Some(ci) = self.classes.get(&lower(&t.name)) {
                     Ty::Class(ci.name.clone())
@@ -488,6 +531,9 @@ impl Checker {
     }
 
     fn collect_func(&mut self, f: &mut FuncDecl, module: Option<&str>) {
+        if !f.type_params.is_empty() {
+            return;
+        }
         let lname = lower(&f.name);
         let qname = match module {
             Some(m) => format!("{}.{}", m, lname),
@@ -638,7 +684,11 @@ impl Checker {
         for s in stmts.iter_mut() {
             let span = s.span;
             match &mut s.kind {
-                StmtKind::Func(f) => self.check_func(f, module),
+                StmtKind::Func(f) => {
+                    if f.type_params.is_empty() {
+                        self.check_func(f, module)
+                    }
+                }
                 StmtKind::Module(m) => {
                     let l = lower(&m.name);
                     self.check_items(&mut m.members, Some(&l));
@@ -651,7 +701,7 @@ impl Checker {
                         self.check_class_bodies(c);
                     }
                 }
-                StmtKind::Enum(_) => {}
+                StmtKind::Enum(_) | StmtKind::Delegate(_) => {}
                 StmtKind::Dim(_) => {}
                 _ => {
                     if module.is_some() {
@@ -666,7 +716,7 @@ impl Checker {
 
     fn check_func(&mut self, f: &mut FuncDecl, module: Option<&str>) {
         self.cur_module = module.map(|m| m.to_string());
-        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub });
+        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub, infer: false, rets: Vec::new() });
         self.loops.clear();
         self.push();
         for (p, ty) in f.params.iter().zip(f.param_tys.clone()) {
@@ -708,7 +758,7 @@ impl Checker {
             StmtKind::Assign { target, op, value } => self.check_assign(target, op, value, span),
             StmtKind::Expr(e) => {
                 self.check_expr(e, None);
-                if !matches!(e.kind, ExprKind::FuncCall(..) | ExprKind::BuiltinCall(..) | ExprKind::MethodCall(..) | ExprKind::Convert(..)) && !matches!(e.ty, Ty::Unknown) {
+                if !matches!(e.kind, ExprKind::FuncCall(..) | ExprKind::BuiltinCall(..) | ExprKind::MethodCall(..) | ExprKind::Convert(..) | ExprKind::CallValue(..)) && !matches!(e.ty, Ty::Unknown) {
                     self.err("NVB2034", e.span, "this expression cannot be used as a statement");
                 }
             }
@@ -876,8 +926,18 @@ impl Checker {
             StmtKind::Return(v) => match &self.func {
                 None => self.err("NVB2042", span, "'Return' is only allowed inside a Function or Sub"),
                 Some(ctx) => {
-                    let (ret, is_sub) = (ctx.ret.clone(), ctx.is_sub);
+                    let (ret, is_sub, infer) = (ctx.ret.clone(), ctx.is_sub, ctx.infer);
                     match v {
+                        Some(e) if infer => {
+                            self.check_expr(e, None);
+                            if matches!(e.ty, Ty::Unit | Ty::Null) {
+                                self.err_hint("NVB2012", e.span, "cannot infer the return type of this lambda", "declare it: Function(x As Integer) As Integer");
+                            }
+                            let t = e.ty.clone();
+                            if let Some(c) = self.func.as_mut() {
+                                c.rets.push(t);
+                            }
+                        }
                         Some(e) => {
                             self.check_expr(e, Some(&ret));
                             if is_sub {
@@ -915,6 +975,21 @@ impl Checker {
                     self.check_block(f);
                 }
             }
+            StmtKind::Using(u) => {
+                self.push();
+                self.check_dim(&mut u.decl, span, false);
+                let ty = u.decl.resolved.clone();
+                let ok = match &ty {
+                    Ty::Class(n) => self.class_conforms(n, "IDisposable"),
+                    Ty::Unknown => true,
+                    _ => false,
+                };
+                if !ok {
+                    self.err_hint("NVB2085", u.decl.name_span, format!("'Using' needs a value whose type implements IDisposable, found '{}'", ty), "declare 'Implements IDisposable' and a 'Public Sub Dispose()'");
+                }
+                self.check_block_noscope(&mut u.body);
+                self.pop();
+            }
             StmtKind::Throw(e) => {
                 self.check_expr(e, None);
                 if !matches!(e.ty, Ty::Exception | Ty::Unknown) {
@@ -922,7 +997,7 @@ impl Checker {
                     self.err_hint("NVB2061", e.span, format!("cannot throw a value of type '{}'", t), "throw an exception object: Throw New Exception(\"message\")");
                 }
             }
-            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {
+            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Delegate(_) => {
                 self.err("NVB2013", span, "Sub/Function/Module/Namespace can only be declared at the top level, in a Module or in a Namespace");
             }
         }
@@ -1110,6 +1185,243 @@ impl Checker {
         }
     }
 
+    fn register_delegates(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Namespace(n) => self.register_delegates(&n.members),
+                StmtKind::Delegate(d) => {
+                    let l = lower(&d.name);
+                    if self.delegates.contains_key(&l) || self.classes.contains_key(&l) || self.enums.contains_key(&l) {
+                        self.err("NVB2003", d.span, format!("'{}' is already declared", d.name));
+                        continue;
+                    }
+                    let mut ps = Vec::new();
+                    for p in &d.params {
+                        match &p.ty {
+                            Some(t) => {
+                                let t = t.clone();
+                                ps.push(self.resolve_type(&t));
+                            }
+                            None => {
+                                self.err("NVB2010", p.span, format!("parameter '{}' needs a type", p.name));
+                                ps.push(Ty::Unknown);
+                            }
+                        }
+                    }
+                    let ret = if d.is_sub {
+                        Ty::Unit
+                    } else {
+                        match &d.ret {
+                            Some(t) => {
+                                let t = t.clone();
+                                self.resolve_type(&t)
+                            }
+                            None => {
+                                self.err("NVB2011", d.span, format!("delegate '{}' needs a return type", d.name));
+                                Ty::Unknown
+                            }
+                        }
+                    };
+                    self.delegates.insert(l, Ty::Func(ps, Box::new(ret)));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn finish_index_multi(&mut self, e: &mut Expr, base: Expr, args: Vec<Arg>, span: Span) -> Ty {
+        // `f.Invoke(a, b)`: same as `f(a, b)`
+        self.finish_index(e, base, args, span)
+    }
+
+    fn check_lambda(&mut self, e: &mut Expr, expected: Option<&Ty>) -> Ty {
+        let span = e.span;
+        let mut l = match take(e).kind {
+            ExprKind::Lambda(l) => l,
+            _ => unreachable!(),
+        };
+        let exp_func = match expected {
+            Some(Ty::Func(ps, r)) => Some((ps.clone(), (**r).clone())),
+            Some(Ty::Nullable(inner)) => match &**inner {
+                Ty::Func(ps, r) => Some((ps.clone(), (**r).clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((ps, _)) = &exp_func {
+            if ps.len() != l.params.len() {
+                self.err("NVB2050", span, format!("this lambda takes {} parameter(s), but {} are expected here", l.params.len(), ps.len()));
+            }
+        }
+        let mut ptys = Vec::new();
+        for (i, p) in l.params.iter().enumerate() {
+            let ty = match &p.ty {
+                Some(t) => {
+                    let t = t.clone();
+                    self.resolve_type(&t)
+                }
+                None => match exp_func.as_ref().and_then(|(ps, _)| ps.get(i)) {
+                    Some(t) if !matches!(t, Ty::Unknown) => t.clone(),
+                    _ => {
+                        self.err_hint("NVB2010", p.span, format!("lambda parameter '{}' needs a type", p.name), format!("write '{} As <Type>'", p.name));
+                        Ty::Unknown
+                    }
+                },
+            };
+            ptys.push(ty);
+        }
+        let explicit_ret = l.ret.clone().map(|t| self.resolve_type(&t));
+        let expected_ret = exp_func.as_ref().map(|(_, r)| r.clone()).filter(|r| !matches!(r, Ty::Unknown));
+        let infer = !l.is_sub && explicit_ret.is_none() && expected_ret.is_none();
+        let ret_ctx = if l.is_sub {
+            Ty::Unit
+        } else {
+            explicit_ret.clone().or(expected_ret.clone()).unwrap_or(Ty::Unknown)
+        };
+        let saved_func = self.func.take();
+        let saved_loops = std::mem::take(&mut self.loops);
+        self.func = Some(FuncCtx { ret: ret_ctx.clone(), is_sub: l.is_sub, infer, rets: Vec::new() });
+        self.push();
+        for (p, ty) in l.params.iter().zip(ptys.clone()) {
+            self.declare_local(&p.name, p.span, ty, false);
+        }
+        self.check_block_noscope(&mut l.body);
+        self.pop();
+        let ctx = self.func.take();
+        self.func = saved_func;
+        self.loops = saved_loops;
+        let ret_ty = if l.is_sub {
+            Ty::Unit
+        } else if infer {
+            let rets = ctx.map(|c| c.rets).unwrap_or_default();
+            match rets.split_first() {
+                None => {
+                    self.err_hint("NVB2012", span, "cannot infer the return type of this lambda: it never returns a value", "declare it: Function(x As Integer) As Integer");
+                    Ty::Unknown
+                }
+                Some((first, rest)) => {
+                    let mut t = first.clone();
+                    for r in rest {
+                        if *r == t || matches!(r, Ty::Unknown) {
+                            continue;
+                        }
+                        if t.is_numeric() && r.is_numeric() {
+                            t = promote(&t, r);
+                        } else {
+                            self.err("NVB2012", span, format!("the Return statements of this lambda have different types ('{}' and '{}')", t, r));
+                            break;
+                        }
+                    }
+                    t
+                }
+            }
+        } else {
+            ret_ctx
+        };
+        l.param_tys = ptys.clone();
+        l.ret_ty = ret_ty.clone();
+        let ty = Ty::Func(ptys, Box::new(ret_ty));
+        e.kind = ExprKind::Lambda(l);
+        e.ty = ty.clone();
+        ty
+    }
+
+    fn type_key(&self, t: &Ty) -> Option<String> {
+        Some(match t {
+            Ty::Class(n) => lower(n),
+            Ty::Integer => "integer".into(),
+            Ty::Long => "long".into(),
+            Ty::Short => "short".into(),
+            Ty::Byte => "byte".into(),
+            Ty::Single => "single".into(),
+            Ty::Double => "double".into(),
+            Ty::String => "string".into(),
+            Ty::Boolean => "boolean".into(),
+            Ty::Char => "char".into(),
+            Ty::Exception => "exception".into(),
+            _ => return None,
+        })
+    }
+
+    fn check_typeof(&mut self, e: &mut Expr) -> Ty {
+        let span = e.span;
+        let (mut obj, tr) = match take(e).kind {
+            ExprKind::TypeOf(o, t) => (o, t),
+            _ => unreachable!(),
+        };
+        self.check_expr(&mut obj, None);
+        let target = self.resolve_type(&tr);
+        let ok_src = matches!(obj.ty.strip_nullable(), Ty::Class(_) | Ty::Object | Ty::Variant | Ty::Unknown | Ty::Exception);
+        if !ok_src {
+            self.err_hint("NVB2084", obj.span, format!("TypeOf needs an object or Object value, found '{}'", obj.ty), "declare the variable 'As Object' to test any value");
+        }
+        let key = self.type_key(&target);
+        if key.is_none() && !matches!(target, Ty::Unknown) {
+            self.err("NVB2084", tr.span, format!("TypeOf cannot test for type '{}'", target));
+        }
+        let key_expr = Expr { kind: ExprKind::Str(key.unwrap_or_default()), span, ty: Ty::String };
+        e.kind = ExprKind::BuiltinCall("TypeOf".to_string(), vec![*obj, key_expr]);
+        e.ty = Ty::Boolean;
+        Ty::Boolean
+    }
+
+    fn check_cast(&mut self, e: &mut Expr) -> Ty {
+        let span = e.span;
+        let (mut obj, tr, is_try) = match take(e).kind {
+            ExprKind::Cast(o, t, k) => (o, t, k),
+            _ => unreachable!(),
+        };
+        self.check_expr(&mut obj, None);
+        let target = self.resolve_type(&tr);
+        let src = obj.ty.clone();
+        if matches!(src, Ty::Unknown) || matches!(target, Ty::Unknown) {
+            e.kind = ExprKind::BuiltinCall("CastCheck".to_string(), vec![*obj]);
+            e.ty = Ty::Unknown;
+            return Ty::Unknown;
+        }
+        // conversions between simple types
+        let conv = match &target {
+            Ty::Integer => Some("CInt"),
+            Ty::Long => Some("CLng"),
+            Ty::Short => Some("CShort"),
+            Ty::Byte => Some("CByte"),
+            Ty::Single => Some("CSng"),
+            Ty::Double => Some("CDbl"),
+            Ty::String => Some("CStr"),
+            Ty::Boolean => Some("CBool"),
+            _ => None,
+        };
+        if let Some(f) = conv {
+            if is_try {
+                self.err_hint("NVB2084", span, format!("TryCast cannot convert to '{}'", target), "TryCast works with class and interface types; use CType for value conversions");
+            }
+            if matches!(src, Ty::Unit | Ty::Nullable(_)) {
+                self.err("NVB2084", span, format!("cannot convert '{}' to '{}'", src, target));
+            }
+            e.kind = ExprKind::BuiltinCall(f.to_string(), vec![*obj]);
+            e.ty = target.clone();
+            return target;
+        }
+        let Ty::Class(tn) = &target else {
+            self.err("NVB2084", tr.span, format!("cannot cast to '{}'", target));
+            e.ty = Ty::Unknown;
+            return Ty::Unknown;
+        };
+        let related = match src.strip_nullable() {
+            Ty::Class(sn) => self.class_conforms(sn, tn) || self.class_conforms(tn, sn) || self.classes.get(&lower(sn)).map_or(false, |i| i.is_interface) || self.classes.get(&lower(tn)).map_or(false, |i| i.is_interface),
+            Ty::Object | Ty::Variant => true,
+            _ => false,
+        };
+        if !related {
+            self.err("NVB2084", span, format!("cannot cast '{}' to '{}': the types are unrelated", src, target));
+        }
+        let key = Expr { kind: ExprKind::Str(lower(tn)), span, ty: Ty::String };
+        let result = if is_try || src.is_nullable() { Ty::Nullable(Box::new(target.clone())) } else { target.clone() };
+        e.kind = ExprKind::BuiltinCall(if is_try { "TryCast" } else { "CastCheck" }.to_string(), vec![*obj, key]);
+        e.ty = result.clone();
+        result
+    }
+
     /// Wrap an enum-typed expression so that it prints as its member name.
     fn enum_text(&mut self, e: &mut Expr) {
         if let Ty::Enum(n) = &e.ty {
@@ -1230,6 +1542,9 @@ impl Checker {
             ExprKind::Call(..) => return self.check_call(e),
             ExprKind::ArrayLit(..) => return self.check_array_lit(e, expected),
             ExprKind::New(..) => return self.check_new(e),
+            ExprKind::Lambda(..) => return self.check_lambda(e, expected),
+            ExprKind::TypeOf(..) => return self.check_typeof(e),
+            ExprKind::Cast(..) => return self.check_cast(e),
             // already resolved
             _ => e.ty.clone(),
         };
@@ -1738,6 +2053,9 @@ impl Checker {
             let is_var = self.lookup_var(name).is_some() || self.global_key(name).is_some();
             if !is_var {
                 let name = name.clone();
+                if let Some(gk) = self.generic_key(&name) {
+                    return self.call_generic(e, &gk, args, span);
+                }
                 let args = match self.implicit_method_call(e, &name, args, span) {
                     Ok(t) => return t,
                     Err(a) => a,
@@ -1745,6 +2063,13 @@ impl Checker {
                 if let Some(k) = self.func_key(&name) {
                     let sig = self.funcs[&k].clone();
                     return self.finish_user_call(e, &sig, args, span);
+                }
+                {
+                    // a field of the current class being indexed: items(i)
+                    let mut probe = Expr::new(ExprKind::Ident(name.clone()), callee.span);
+                    if self.implicit_member(&mut probe, &name).is_some() {
+                        return self.finish_index(e, probe, args, span);
+                    }
                 }
                 if builtin_sig(&name).map_or(false, |s| !s.name.contains('.')) {
                     return self.finish_builtin_call(e, &name, args, span);
@@ -1774,6 +2099,9 @@ impl Checker {
                 }
                 Some(PathKind::Module(m)) => {
                     let key = format!("{}.{}", m, lower(name));
+                    if self.generic_funcs.contains_key(&key) {
+                        return self.call_generic(e, &key, args, span);
+                    }
                     if let Some(sig) = self.funcs.get(&key).cloned() {
                         if sig.private && self.cur_module.as_deref() != Some(m.as_str()) {
                             self.err("NVB2005", span, format!("'{}' is Private and cannot be accessed from here", sig.display));
@@ -1989,6 +2317,9 @@ impl Checker {
             self.err_hint("NVB2031", obj.span, format!("'{}' may be Nothing, so '.{}' is not allowed", ot, name), format!("use '?.{}' or check for Nothing first", name));
         }
         let recv = ot.strip_nullable().clone();
+        if let (Ty::Func(..), "invoke") = (&recv, lname.as_str()) {
+            return self.finish_index_multi(e, *obj, args, span);
+        }
         if let (Ty::Enum(_), "tostring") = (&recv, lname.as_str()) {
             let mut o = *obj;
             self.enum_text(&mut o);
@@ -2017,7 +2348,13 @@ impl Checker {
                     }
                     out.push(v);
                 }
-                let ty = wrap(ms.ret);
+                let mut ret = ms.ret;
+                if lname == "select" {
+                    if let Some(Expr { ty: Ty::Func(_, r), .. }) = out.first() {
+                        ret = Ty::List(r.clone());
+                    }
+                }
+                let ty = wrap(ret);
                 let rtn = ms.rt.map(|x| x.to_string()).unwrap_or(lname);
                 e.kind = ExprKind::MethodCall(obj, rtn, out, nullc);
                 e.ty = ty.clone();
@@ -2042,6 +2379,27 @@ impl Checker {
 
     fn finish_index(&mut self, e: &mut Expr, mut base: Expr, args: Vec<Arg>, span: Span) -> Ty {
         let bt = base.ty.clone();
+        if let Ty::Func(ps, ret) = bt.strip_nullable().clone() {
+            if let Ty::Nullable(_) = bt {
+                self.err_hint("NVB2031", base.span, format!("'{}' may be Nothing and cannot be called", bt), "check for Nothing first");
+            }
+            if args.len() != ps.len() {
+                self.err("NVB2050", span, format!("this {} takes {} argument(s), but {} were given", bt, ps.len(), args.len()));
+            }
+            let mut out = Vec::new();
+            for (i, a) in args.into_iter().enumerate() {
+                let mut v = a.value;
+                let pty = ps.get(i).cloned();
+                self.check_expr(&mut v, pty.as_ref());
+                if let Some(p) = pty {
+                    self.coerce(&mut v, &p);
+                }
+                out.push(v);
+            }
+            e.kind = ExprKind::CallValue(Box::new(base), out);
+            e.ty = (*ret).clone();
+            return (*ret).clone();
+        }
         if matches!(bt, Ty::Unknown) {
             for mut a in args {
                 self.check_expr(&mut a.value, None);
@@ -2092,6 +2450,11 @@ pub fn check(prog: &mut Program) -> Vec<Diagnostic> {
         imports: HashSet::new(),
         narrowed_globals: HashSet::new(),
         enums: HashMap::new(),
+        generic_classes: HashMap::new(),
+        generic_funcs: HashMap::new(),
+        pending: Vec::new(),
+        delegates: HashMap::new(),
+        tparams: HashSet::new(),
         classes: HashMap::new(),
         cur_class: None,
         in_shared: false,
@@ -2106,8 +2469,38 @@ pub fn check(prog: &mut Program) -> Vec<Diagnostic> {
         ck.imports.insert(l);
     }
     let mut body = std::mem::take(&mut prog.body);
+    ck.classes.insert(
+        "idisposable".to_string(),
+        ClassInfo {
+            name: "IDisposable".to_string(),
+            lname: "idisposable".to_string(),
+            is_interface: true,
+            is_abstract: false,
+            base: None,
+            interfaces: vec![],
+            members: HashMap::from([(
+                "dispose".to_string(),
+                MemberSig {
+                    name: "Dispose".to_string(),
+                    lname: "dispose".to_string(),
+                    ty: Ty::Unit,
+                    params: vec![],
+                    is_method: true,
+                    access: Access::Public,
+                    shared: false,
+                    modifier: MethodMod::Normal,
+                    owner: "idisposable".to_string(),
+                    qname: "idisposable::dispose".to_string(),
+                    is_const: false,
+                },
+            )]),
+            ctor: None,
+        },
+    );
     ck.register_enums(&body);
+    ck.register_generics(&body, None);
     ck.register_classes(&body);
+    ck.register_delegates(&body);
     ck.resolve_class_headers(&mut body);
     ck.collect_class_members(&mut body);
     ck.collect(&mut body, None);
@@ -2130,6 +2523,18 @@ pub fn check(prog: &mut Program) -> Vec<Diagnostic> {
             ck.diags.push(Diagnostic::warning("NVB2046", Span { line: 1, col: 1 }, format!("several 'Main' entry points found; using '{}'", first)));
         }
     }
+    // instantiated generics: validate and check their bodies (checking may create more instances)
+    let mut extra: Vec<Stmt> = Vec::new();
+    while let Some((mut st, module)) = ck.pending.pop() {
+        ck.validate_classes(std::slice::from_ref(&st));
+        match &mut st.kind {
+            StmtKind::Class(c) => ck.check_class_bodies(c),
+            StmtKind::Func(f) => ck.check_func(f, module.as_deref()),
+            _ => {}
+        }
+        extra.push(st);
+    }
+    body.extend(extra);
     prog.body = body;
     ck.diags
 }
