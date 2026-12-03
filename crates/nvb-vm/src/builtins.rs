@@ -309,6 +309,56 @@ pub fn call_method(name: &str, recv: Value, args: Vec<Value>) -> Result<Value, R
                     Value::Nothing
                 }
                 "toarray" => Value::array(l.clone()),
+                "setadd" => {
+                    if l.iter().any(|x| equals(x, &args[0])) {
+                        Value::Bool(false)
+                    } else {
+                        l.push(args[0].clone());
+                        Value::Bool(true)
+                    }
+                }
+                "dequeue" => {
+                    if l.is_empty() {
+                        return rt("InvalidOperationException", "the Queue is empty");
+                    }
+                    l.remove(0)
+                }
+                "peek" => match l.first() {
+                    Some(v) => v.clone(),
+                    None => return rt("InvalidOperationException", "the Queue is empty"),
+                },
+                "peeklast" => match l.last() {
+                    Some(v) => v.clone(),
+                    None => return rt("InvalidOperationException", "the Stack is empty"),
+                },
+                "pop" => match l.pop() {
+                    Some(v) => v,
+                    None => return rt("InvalidOperationException", "the Stack is empty"),
+                },
+                "union" | "intersect" | "except" => {
+                    let other = iter_items(&args[0])?;
+                    let mut out: Vec<Value> = Vec::new();
+                    let keep = |x: &Value| -> bool {
+                        match name {
+                            "intersect" => other.iter().any(|o| equals(o, x)),
+                            "except" => !other.iter().any(|o| equals(o, x)),
+                            _ => true,
+                        }
+                    };
+                    for x in l.iter() {
+                        if keep(x) && !out.iter().any(|o| equals(o, x)) {
+                            out.push(x.clone());
+                        }
+                    }
+                    if name == "union" {
+                        for x in other.iter() {
+                            if !out.iter().any(|o| equals(o, x)) {
+                                out.push(x.clone());
+                            }
+                        }
+                    }
+                    Value::list(out)
+                }
                 _ => return rt("InvalidOperationException", format!("unknown method '{}'", name)),
             })
         }
@@ -384,7 +434,7 @@ fn read_line(out: &mut dyn Write) -> Option<String> {
 pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Value, RtErr> {
     let s = |i: usize| str_arg(&a[i]);
     Ok(match name {
-        // ---- VBA-style functions
+        // ---- VB-style functions
         "Len" => Value::Int(s(0)?.chars().count() as i32),
         "Left" | "Right" => {
             let t: Vec<char> = s(0)?.chars().collect();

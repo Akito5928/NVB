@@ -56,7 +56,7 @@ fn diagnostics_have_code_location_and_hint() {
         ("cond", "Dim a = 1\nIf a Then\nPrint 1\nEnd If\n", "NVB2021"),
         ("nullable", "Dim s As String? = \"a\"\nDim t As String = s\n", "NVB2031"),
         ("import", "Print File.Exists(\"a\")\n", "Imports NVB.IO"),
-        ("enum", "Enum Foo\nEnd Enum\n", "NVB1090"),
+        ("structure", "Structure Foo\nEnd Structure\n", "NVB1090"),
         ("gui", "Imports NVB.GUI\n", "NVB2006"),
         ("rettype", "Function F()\nEnd Function\n", "NVB2011"),
         ("args", "Function F(a As Integer) As Integer\nReturn a\nEnd Function\nPrint F()\n", "NVB2051"),
@@ -116,7 +116,7 @@ fn project_workflow_new_run_test_build_fmt() {
     let run_in = |args: &[&str]| Command::new(bin()).args(args).current_dir(&p).output().unwrap();
     let r = run_in(&["run"]);
     assert!(r.status.success());
-    assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), "Hello, Next VBA!");
+    assert_eq!(String::from_utf8_lossy(&r.stdout).trim(), "Hello, Next VisualBasic!");
     assert!(run_in(&["test"]).status.success());
     assert!(run_in(&["build"]).status.success());
     assert!(p.join("target").exists());
@@ -190,4 +190,31 @@ fn null_object_member_access_throws() {
     let (out, err, ok) = run_src("nullobj", src);
     assert!(ok, "{}", err);
     assert_eq!(out, "0\n");
+}
+
+#[test]
+fn enum_paramarray_collection_diagnostics() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("enum_member", "Enum E\n    A\nEnd Enum\nPrint E.B\n", "NVB2001"),
+        ("enum_mix", "Enum E\n    A\nEnd Enum\nEnum F\n    A\nEnd Enum\nPrint E.A = F.A\n", "NVB2024"),
+        ("enum_int", "Enum E\n    A\nEnd Enum\nDim x As Integer = E.A\n", "NVB2020"),
+        ("pa_last", "Function F(ParamArray a() As Integer, b As Integer) As Integer\nReturn b\nEnd Function\n", "NVB2010"),
+        ("pa_type", "Function F(ParamArray a() As Integer) As Integer\nReturn 0\nEnd Function\nPrint F(\"x\")\n", "NVB2020"),
+        ("queue_method", "Dim q As New Queue<Integer>()\nq.Push(1)\n", "NVB2001"),
+        ("stack_type", "Dim s As New Stack<Integer>()\ns.Push(\"a\")\n", "NVB2020"),
+    ];
+    for (name, src, needle) in cases {
+        let (_, err, ok) = run_src(name, src);
+        assert!(!ok, "{} should fail", name);
+        assert!(err.contains(needle), "{}: expected '{}' in:\n{}", name, needle, err);
+    }
+}
+
+#[test]
+fn no_old_project_names_in_cli_output() {
+    let h = Command::new(bin()).arg("help").output().unwrap();
+    let text = String::from_utf8_lossy(&h.stdout).to_lowercase();
+    assert!(!text.contains("nvba"));
+    assert!(!text.contains("next vba"));
+    assert!(text.contains("next visualbasic"));
 }

@@ -262,6 +262,30 @@ impl Parser {
     fn parse_stmt(&mut self) -> PR<Stmt> {
         let span = self.span();
         let kind = match self.peek().clone() {
+            Tok::Op("<") => {
+                self.advance();
+                let (attr, aspan) = self.expect_ident()?;
+                self.expect_op(">")?;
+                self.skip_newlines();
+                if !attr.eq_ignore_ascii_case("flags") {
+                    self.diags.push(Diagnostic::error("NVB1031", aspan, format!("unknown attribute '{}' (only <Flags> is supported)", attr)));
+                    return Err(());
+                }
+                let mut private_dummy = false;
+                while let Tok::Kw(m) = self.peek() {
+                    if matches!(*m, "public" | "private" | "friend" | "protected") {
+                        private_dummy = true;
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                let _ = private_dummy;
+                if !self.at_kw("enum") {
+                    return self.err("NVB1032", "the <Flags> attribute can only be applied to an Enum");
+                }
+                self.parse_enum(true)?
+            }
             Tok::Kw(k) => match k {
                 "dim" | "const" => self.parse_dim()?,
                 "print" => {
@@ -331,7 +355,8 @@ impl Parser {
                         Tok::Kw("dim") | Tok::Kw("const") => self.parse_dim()?,
                         Tok::Kw("class") => self.parse_class(false, is_abstract)?,
                         Tok::Kw("interface") => self.parse_class(true, false)?,
-                        _ => return self.unexpected("Function, Sub, Module, Class, Interface, Dim or Const after an access modifier"),
+                        Tok::Kw("enum") => self.parse_enum(false)?,
+                        _ => return self.unexpected("Function, Sub, Module, Class, Interface, Enum, Dim or Const after an access modifier"),
                     }
                 }
                 "function" | "sub" => self.parse_func(false)?,
@@ -344,11 +369,7 @@ impl Parser {
                     self.skip_block_of("structure");
                     return e.map(|k| Stmt { kind: k, span });
                 }
-                "enum" => {
-                    let e = self.not_implemented::<StmtKind>("Enum");
-                    self.skip_block_of("enum");
-                    return e.map(|k| Stmt { kind: k, span });
-                }
+                "enum" => self.parse_enum(false)?,
                 "async" => return self.not_implemented("Async/Await"),
                 "imports" => return self.err("NVB1013", "'Imports' must appear at the top level of a file"),
                 _ => self.parse_expr_or_assign()?,
@@ -398,7 +419,7 @@ impl Parser {
             let value = self.parse_expr()?;
             return Ok(StmtKind::Assign { target: lhs, op, value });
         }
-        // VBA-style call without parentheses: `Greet "x", 1`
+        // VB-style call without parentheses: `Greet "x", 1`
         if self.starts_expr() && matches!(lhs.kind, ExprKind::Ident(_) | ExprKind::Member(..)) {
             let span = lhs.span;
             let mut args = vec![Arg { name: None, value: self.parse_expr()? }];
@@ -762,9 +783,15 @@ impl Parser {
             }
         }
         let (name, span) = self.expect_ident()?;
+        let mut array_suffix = false;
+        if self.at_op("(") && matches!(self.peek_at(1), Tok::Op(")")) {
+            self.advance();
+            self.advance();
+            array_suffix = true;
+        }
         let ty = if self.eat_kw("as") { Some(self.parse_type()?) } else { None };
         let default = if self.eat_op("=") { Some(self.parse_expr()?) } else { None };
-        Ok(Param { name, span, ty, byref, optional, param_array, default })
+        Ok(Param { name, span, ty, byref, optional, param_array, array_suffix, default })
     }
 
     fn parse_module(&mut self) -> PR<StmtKind> {
@@ -787,6 +814,34 @@ impl Parser {
         Ok(StmtKind::Namespace(NamespaceDecl { name, span, members }))
     }
 
+
+
+    fn parse_enum(&mut self, flags: bool) -> PR<StmtKind> {
+        let span = self.span();
+        self.advance();
+        let (name, _) = self.expect_ident()?;
+        let underlying = if self.eat_kw("as") { Some(self.parse_type()?) } else { None };
+        self.end_stmt()?;
+        let mut members = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.at_kw("end") || matches!(self.peek(), Tok::Eof) {
+                break;
+            }
+            let r = (|| -> PR<EnumMember> {
+                let (mname, mspan) = self.expect_ident()?;
+                let value = if self.eat_op("=") { Some(self.parse_expr()?) } else { None };
+                self.end_stmt()?;
+                Ok(EnumMember { name: mname, span: mspan, value })
+            })();
+            match r {
+                Ok(m) => members.push(m),
+                Err(()) => self.recover(),
+            }
+        }
+        self.expect_end("Enum")?;
+        Ok(StmtKind::Enum(EnumDecl { name, span, underlying, flags, members }))
+    }
 
     // ---------- classes ----------
     fn parse_class(&mut self, is_interface: bool, is_abstract: bool) -> PR<StmtKind> {

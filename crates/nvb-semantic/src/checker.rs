@@ -17,6 +17,7 @@ struct ParamSig {
     name: String,
     ty: Ty,
     optional: bool,
+    param_array: bool,
     default: Option<Expr>,
 }
 
@@ -37,7 +38,17 @@ struct GlobalInfo {
     is_const: bool,
 }
 
+#[derive(Clone)]
+struct EnumInfo {
+    name: String,
+    #[allow(dead_code)]
+    flags: bool,
+    /// (lowercase name, declared name, value)
+    members: Vec<(String, String, i64)>,
+}
+
 enum PathKind {
+    Enum(String),
     Namespace,
     Module(String),
     Class(&'static str),
@@ -61,6 +72,7 @@ struct Checker {
     loops: Vec<LoopKind>,
     imports: HashSet<String>,
     narrowed_globals: HashSet<String>,
+    enums: HashMap<String, EnumInfo>,
     classes: HashMap<String, ClassInfo>,
     cur_class: Option<String>,
     in_shared: bool,
@@ -227,6 +239,21 @@ impl Checker {
                 let inner = self.resolve_type(&t.args[0]);
                 if name == "array" { Ty::Array(Box::new(inner)) } else { Ty::List(Box::new(inner)) }
             }
+            "set" | "queue" | "stack" => {
+                if t.args.len() != 1 {
+                    self.err("NVB2002", t.span, format!("'{}' needs exactly one type argument, e.g. {}<Integer>", t.name, t.name));
+                    return Ty::Unknown;
+                }
+                let inner = Box::new(self.resolve_type(&t.args[0]));
+                if name == "set" && !matches!(*inner, Ty::String | Ty::Integer | Ty::Long | Ty::Char | Ty::Boolean | Ty::Short | Ty::Byte | Ty::Unknown | Ty::Enum(_)) {
+                    self.err("NVB2062", t.span, format!("'{}' cannot be used as a Set element", inner));
+                }
+                match name.as_str() {
+                    "set" => Ty::Set(inner),
+                    "queue" => Ty::Queue(inner),
+                    _ => Ty::Stack(inner),
+                }
+            }
             "dictionary" => {
                 if t.args.len() != 2 {
                     self.err("NVB2002", t.span, "'Dictionary' needs two type arguments, e.g. Dictionary<String, Integer>");
@@ -239,7 +266,7 @@ impl Checker {
                 }
                 Ty::Dict(Box::new(k), Box::new(v))
             }
-            "decimal" | "datetime" | "timespan" | "set" | "queue" | "stack" | "task" => {
+            "decimal" | "datetime" | "timespan" | "task" => {
                 self.err_hint(
                     "NVB2091",
                     t.span,
@@ -249,7 +276,9 @@ impl Checker {
                 return Ty::Unknown;
             }
             _ => {
-                if let Some(ci) = self.classes.get(&lower(&t.name)) {
+                if let Some(ei) = self.enums.get(&lower(&t.name)) {
+                    Ty::Enum(ei.name.clone())
+                } else if let Some(ci) = self.classes.get(&lower(&t.name)) {
                     Ty::Class(ci.name.clone())
                 } else if KNOWN_EXCEPTIONS.iter().any(|e| e.eq_ignore_ascii_case(&t.name)) {
                     Ty::Exception
@@ -482,8 +511,8 @@ impl Checker {
             if p.byref {
                 self.err_hint("NVB2090", p.span, "ByRef parameters are not implemented yet in this NVB build", "pass the value and return the result instead");
             }
-            if p.param_array {
-                self.err("NVB2090", p.span, "ParamArray is not implemented yet in this NVB build");
+            if p.param_array && (p.optional || p.byref) {
+                self.err("NVB2010", p.span, "a ParamArray parameter cannot be Optional or ByRef");
             }
             if !seen.insert(lower(&p.name)) {
                 self.err("NVB2003", p.span, format!("parameter '{}' is declared twice", p.name));
@@ -498,6 +527,7 @@ impl Checker {
                     Ty::Unknown
                 }
             };
+            let ty = if p.param_array || p.array_suffix { Ty::Array(Box::new(ty)) } else { ty };
             let mut default = None;
             if let Some(d) = &mut p.default {
                 let mut d2 = d.clone();
@@ -510,7 +540,12 @@ impl Checker {
             } else if p.optional {
                 self.err("NVB2010", p.span, format!("optional parameter '{}' needs a default value", p.name));
             }
-            params.push(ParamSig { name: p.name.clone(), ty, optional: p.optional || p.default.is_some(), default });
+            params.push(ParamSig { name: p.name.clone(), ty, optional: p.optional || p.default.is_some(), param_array: p.param_array, default });
+        }
+        if let Some(i) = params.iter().position(|p| p.param_array) {
+            if i + 1 != params.len() {
+                self.err("NVB2010", f.span, "a ParamArray parameter must be the last parameter");
+            }
         }
         let ret = if f.is_sub {
             Ty::Unit
@@ -616,6 +651,7 @@ impl Checker {
                         self.check_class_bodies(c);
                     }
                 }
+                StmtKind::Enum(_) => {}
                 StmtKind::Dim(_) => {}
                 _ => {
                     if module.is_some() {
@@ -679,6 +715,7 @@ impl Checker {
             StmtKind::Print(args) => {
                 for a in args.iter_mut() {
                     self.check_expr(a, None);
+                    self.enum_text(a);
                     if matches!(a.ty, Ty::Unit) {
                         self.err("NVB2032", a.span, "this expression does not return a value");
                     }
@@ -771,7 +808,7 @@ impl Checker {
             StmtKind::ForEach(f) => {
                 self.check_expr(&mut f.iter, None);
                 let elem = match &f.iter.ty {
-                    Ty::Array(t) | Ty::List(t) => (**t).clone(),
+                    Ty::Array(t) | Ty::List(t) | Ty::Set(t) | Ty::Queue(t) | Ty::Stack(t) => (**t).clone(),
                     Ty::String => Ty::Char,
                     Ty::Dict(k, v) => Ty::Pair(k.clone(), v.clone()),
                     Ty::Unknown => Ty::Unknown,
@@ -885,7 +922,7 @@ impl Checker {
                     self.err_hint("NVB2061", e.span, format!("cannot throw a value of type '{}'", t), "throw an exception object: Throw New Exception(\"message\")");
                 }
             }
-            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) => {
+            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {
                 self.err("NVB2013", span, "Sub/Function/Module/Namespace can only be declared at the top level, in a Module or in a Namespace");
             }
         }
@@ -1034,6 +1071,9 @@ impl Checker {
                 if self.classes.contains_key(&l) {
                     return Some(PathKind::UserClass(l));
                 }
+                if self.enums.contains_key(&l) {
+                    return Some(PathKind::Enum(l));
+                }
                 canonical_class(n).map(PathKind::Class)
             }
             ExprKind::Member(inner, name, false) => match self.classify(inner)? {
@@ -1070,6 +1110,96 @@ impl Checker {
         }
     }
 
+    /// Wrap an enum-typed expression so that it prints as its member name.
+    fn enum_text(&mut self, e: &mut Expr) {
+        if let Ty::Enum(n) = &e.ty {
+            let l = lower(n);
+            let span = e.span;
+            let inner = take(e);
+            let name_arg = Expr { kind: ExprKind::Str(l), span, ty: Ty::String };
+            *e = Expr { kind: ExprKind::BuiltinCall("Enum.ToString".to_string(), vec![name_arg, inner]), span, ty: Ty::String };
+        }
+    }
+
+    fn register_enums(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            match &s.kind {
+                StmtKind::Namespace(n) => self.register_enums(&n.members),
+                StmtKind::Enum(d) => {
+                    let l = lower(&d.name);
+                    if self.enums.contains_key(&l) {
+                        self.err("NVB2003", d.span, format!("'{}' is already declared", d.name));
+                        continue;
+                    }
+                    if let Some(u) = &d.underlying {
+                        if !matches!(lower(&u.name).as_str(), "integer" | "long" | "short" | "byte") {
+                            self.err("NVB2002", u.span, "the underlying type of an Enum must be an integer type");
+                        }
+                    }
+                    let mut members: Vec<(String, String, i64)> = Vec::new();
+                    let mut next: i64 = 0;
+                    for m in &d.members {
+                        let value = match &m.value {
+                            Some(Expr { kind: ExprKind::Int(v), .. }) => *v,
+                            Some(other) => {
+                                self.err("NVB2023", other.span, "an Enum member value must be an integer literal");
+                                next
+                            }
+                            None => next,
+                        };
+                        if value < i32::MIN as i64 || value > i32::MAX as i64 {
+                            self.err("NVB2023", m.span, "an Enum member value must fit in 32 bits");
+                        }
+                        let ml = lower(&m.name);
+                        if members.iter().any(|x| x.0 == ml) {
+                            self.err("NVB2003", m.span, format!("enum member '{}' is already declared", m.name));
+                        }
+                        members.push((ml, m.name.clone(), value));
+                        next = if d.flags {
+                            if value <= 0 { 1 } else { value.saturating_mul(2) }
+                        } else {
+                            value + 1
+                        };
+                    }
+                    self.enums.insert(l, EnumInfo { name: d.name.clone(), flags: d.flags, members });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `EnumName.Parse("Member")` and `EnumName.FromValue(n)`.
+    fn enum_static_call(&mut self, e: &mut Expr, le: &str, name: &str, args: Vec<Arg>, span: Span) -> Ty {
+        let ei = self.enums[le].clone();
+        let ty = Ty::Enum(ei.name.clone());
+        let mut vals: Vec<Expr> = args.into_iter().map(|a| a.value).collect();
+        for v in vals.iter_mut() {
+            self.check_expr(v, None);
+        }
+        match (lower(name).as_str(), vals.len()) {
+            ("parse", 1) => {
+                let mut a = vals.remove(0);
+                self.coerce(&mut a, &Ty::String);
+                let name_arg = Expr { kind: ExprKind::Str(le.to_string()), span, ty: Ty::String };
+                e.kind = ExprKind::BuiltinCall("Enum.Parse".to_string(), vec![name_arg, a]);
+                e.ty = ty.clone();
+                ty
+            }
+            ("fromvalue", 1) => {
+                let mut a = vals.remove(0);
+                self.coerce(&mut a, &Ty::Integer);
+                e.kind = ExprKind::Convert(Box::new(a), ty.clone());
+                e.ty = ty.clone();
+                ty
+            }
+            _ => {
+                self.err("NVB2001", span, format!("enum '{}' has no function '{}' taking {} argument(s) (available: Parse, FromValue)", ei.name, name, vals.len()));
+                e.ty = Ty::Unknown;
+                Ty::Unknown
+            }
+        }
+    }
+
     fn check_expr(&mut self, e: &mut Expr, expected: Option<&Ty>) -> Ty {
 
         let ty = match &mut e.kind {
@@ -1085,6 +1215,7 @@ impl Checker {
                 for p in parts.iter_mut() {
                     if let InterpPart::Expr(x) = p {
                         self.check_expr(x, None);
+                        self.enum_text(x);
                         if matches!(x.ty, Ty::Unit) {
                             self.err("NVB2032", x.span, "this expression does not return a value");
                         }
@@ -1199,6 +1330,9 @@ impl Checker {
             _ => unreachable!(),
         };
         self.check_expr(&mut l, None);
+        if op == BinOp::Concat {
+            self.enum_text(&mut l);
+        }
         match op {
             BinOp::AndAlso | BinOp::OrElse => {
                 let (t, f) = null_facts(&l);
@@ -1208,6 +1342,9 @@ impl Checker {
             }
             _ => {
                 self.check_expr(&mut r, None);
+                if op == BinOp::Concat {
+                    self.enum_text(&mut r);
+                }
             }
         }
         let ty = self.bin_type(op, &mut l, &mut r, span);
@@ -1312,7 +1449,7 @@ impl Checker {
                 Ty::Boolean
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let ok = (lt.is_numeric() && rt.is_numeric()) || (lt == rt && matches!(lt, Ty::String | Ty::Char));
+                let ok = (lt.is_numeric() && rt.is_numeric()) || (lt == rt && matches!(lt, Ty::String | Ty::Char | Ty::Enum(_)));
                 if !ok {
                     return bad(self);
                 }
@@ -1321,6 +1458,8 @@ impl Checker {
             BinOp::And | BinOp::Or | BinOp::Xor => {
                 if lt == Ty::Boolean && rt == Ty::Boolean {
                     Ty::Boolean
+                } else if lt == rt && matches!(lt, Ty::Enum(_)) {
+                    lt.clone()
                 } else if lt.is_integral() && rt.is_integral() {
                     let res = promote(&lt, &rt);
                     self.convert_to(l, &res);
@@ -1419,6 +1558,12 @@ impl Checker {
                     self.err("NVB2050", span, "'New List' takes no arguments");
                 }
             }
+            Ty::Set(_) | Ty::Queue(_) | Ty::Stack(_) => {
+                name = "list".to_string();
+                if !args.is_empty() {
+                    self.err("NVB2050", span, "a collection constructor takes no arguments");
+                }
+            }
             Ty::Dict(..) => {
                 name = "dictionary".to_string();
                 if !args.is_empty() {
@@ -1472,6 +1617,21 @@ impl Checker {
         match self.classify(&obj) {
             Some(PathKind::UserClass(lc)) => {
                 return self.static_user_member(e, &lc, &name, None, span);
+            }
+            Some(PathKind::Enum(le)) => {
+                let ei = self.enums[&le].clone();
+                match ei.members.iter().find(|m| m.0 == lower(&name)) {
+                    Some(m) => {
+                        e.kind = ExprKind::Int(m.2);
+                        e.ty = Ty::Enum(ei.name.clone());
+                        return e.ty.clone();
+                    }
+                    None => {
+                        self.err("NVB2001", span, format!("enum '{}' has no member '{}'", ei.name, name));
+                        e.ty = Ty::Unknown;
+                        return Ty::Unknown;
+                    }
+                }
             }
             Some(PathKind::Module(m)) => {
                 let key = format!("{}.{}", m, lower(&name));
@@ -1552,7 +1712,8 @@ impl Checker {
         if let Some(ms) = method_sig(&recv, &lname) {
             if ms.min == 0 {
                 let ty = wrap(ms.ret.clone());
-                e.kind = ExprKind::MethodCall(obj, lname, vec![], nullc);
+                let rtn = ms.rt.map(|x| x.to_string()).unwrap_or(lname);
+                e.kind = ExprKind::MethodCall(obj, rtn, vec![], nullc);
                 e.ty = ty.clone();
                 return ty;
             }
@@ -1606,6 +1767,10 @@ impl Checker {
                 Some(PathKind::UserClass(lc)) => {
                     let nm = name.clone();
                     return self.static_user_member(e, &lc, &nm, Some(args), span);
+                }
+                Some(PathKind::Enum(le)) => {
+                    let nm = name.clone();
+                    return self.enum_static_call(e, &le, &nm, args, span);
                 }
                 Some(PathKind::Module(m)) => {
                     let key = format!("{}.{}", m, lower(name));
@@ -1673,10 +1838,18 @@ impl Checker {
         let mut slots: Vec<Option<Expr>> = (0..n).map(|_| None).collect();
         let mut pos = 0usize;
         let mut ok = true;
+        let pa = sig.params.last().map_or(false, |p| p.param_array);
+        let mut rest: Vec<Expr> = Vec::new();
         for a in args {
             let mut v = a.value;
             match a.name {
                 None => {
+                    if pa && pos >= n - 1 {
+                        self.check_expr(&mut v, None);
+                        rest.push(v);
+                        pos += 1;
+                        continue;
+                    }
                     if pos >= n {
                         self.err("NVB2050", v.span, format!("too many arguments for '{}' (it takes {})", sig.display, n));
                         self.check_expr(&mut v, None);
@@ -1710,6 +1883,24 @@ impl Checker {
                         ok = false;
                     }
                 },
+            }
+        }
+        if pa && slots[n - 1].is_none() {
+            let pty = sig.params[n - 1].ty.clone();
+            let elem = match &pty {
+                Ty::Array(t) => (**t).clone(),
+                _ => Ty::Unknown,
+            };
+            if rest.len() == 1 && rest[0].ty == pty {
+                slots[n - 1] = rest.pop();
+            } else {
+                let span0 = rest.first().map_or(span, |x| x.span);
+                for r in rest.iter_mut() {
+                    if !self.coerce(r, &elem) {
+                        ok = false;
+                    }
+                }
+                slots[n - 1] = Some(Expr { kind: ExprKind::ArrayLit(rest), span: span0, ty: pty });
             }
         }
         let mut out = Vec::new();
@@ -1798,6 +1989,12 @@ impl Checker {
             self.err_hint("NVB2031", obj.span, format!("'{}' may be Nothing, so '.{}' is not allowed", ot, name), format!("use '?.{}' or check for Nothing first", name));
         }
         let recv = ot.strip_nullable().clone();
+        if let (Ty::Enum(_), "tostring") = (&recv, lname.as_str()) {
+            let mut o = *obj;
+            self.enum_text(&mut o);
+            *e = o;
+            return Ty::String;
+        }
         if let Ty::Class(cn) = &recv {
             let lift = nullc && ot.is_nullable();
             let cn = cn.clone();
@@ -1821,7 +2018,8 @@ impl Checker {
                     out.push(v);
                 }
                 let ty = wrap(ms.ret);
-                e.kind = ExprKind::MethodCall(obj, lname, out, nullc);
+                let rtn = ms.rt.map(|x| x.to_string()).unwrap_or(lname);
+                e.kind = ExprKind::MethodCall(obj, rtn, out, nullc);
                 e.ty = ty.clone();
                 ty
             }
@@ -1893,6 +2091,7 @@ pub fn check(prog: &mut Program) -> Vec<Diagnostic> {
         loops: Vec::new(),
         imports: HashSet::new(),
         narrowed_globals: HashSet::new(),
+        enums: HashMap::new(),
         classes: HashMap::new(),
         cur_class: None,
         in_shared: false,
@@ -1907,6 +2106,7 @@ pub fn check(prog: &mut Program) -> Vec<Diagnostic> {
         ck.imports.insert(l);
     }
     let mut body = std::mem::take(&mut prog.body);
+    ck.register_enums(&body);
     ck.register_classes(&body);
     ck.resolve_class_headers(&mut body);
     ck.collect_class_members(&mut body);

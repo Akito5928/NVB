@@ -7,7 +7,7 @@ use std::process::ExitCode;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HELP: &str = "\
-Next VBA (NVB) - Free VBA. Beyond Office.
+Next VisualBasic (NVB) - Free VBA. Beyond Office.
 
 USAGE:
     nvb <command> [arguments]
@@ -161,7 +161,7 @@ fn manifest_template(name: &str) -> String {
     )
 }
 
-const MAIN_TEMPLATE: &str = "Module Main\n    Sub Main()\n        Print \"Hello, Next VBA!\"\n    End Sub\nEnd Module\n";
+const MAIN_TEMPLATE: &str = "Module Main\n    Sub Main()\n        Print \"Hello, Next VisualBasic!\"\n    End Sub\nEnd Module\n";
 const TEST_TEMPLATE: &str = "Imports NVB.Testing\n\nSub TestAddition()\n    Assert.Equal(4, 2 + 2)\nEnd Sub\n\nTestAddition()\nPrint \"MainTest passed\"\n";
 
 fn scaffold(dir: &Path, name: &str) -> Result<(), String> {

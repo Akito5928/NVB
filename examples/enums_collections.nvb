@@ -1,0 +1,74 @@
+Public Enum Direction
+North
+South
+East = 10
+West
+End Enum
+
+<Flags>
+Public Enum Permission
+None = 0
+Read
+Write
+Execute
+End Enum
+
+Dim d As Direction = Direction.East
+Print d, d = Direction.East, d <> Direction.North
+Print CInt(Direction.West)
+Print $"heading {d}"
+Print "dir: " & Direction.South
+Print Direction.Parse("west") = Direction.West
+Print Direction.FromValue(0)
+
+Select Case d
+    Case Direction.North
+        Print "north"
+    Case Direction.East, Direction.West
+        Print "east or west"
+End Select
+
+Dim p As Permission = Permission.Read Or Permission.Write
+Print p
+Print CInt(p), (p And Permission.Write) = Permission.Write
+
+Function Sum(ParamArray values() As Integer) As Integer
+    Dim total = 0
+    For Each v In values
+        total += v
+    Next
+    Return total
+End Function
+
+Function Label(prefix As String, ParamArray parts() As String) As String
+    Return prefix & ":" & String.Join(",", parts)
+End Function
+
+Print Sum(), Sum(1), Sum(1, 2, 3)
+Print Sum([4, 5])
+Print Label("x"), Label("x", "a", "b")
+
+Dim s As New Set<Integer>()
+Print s.Add(1), s.Add(2), s.Add(1), s.Count, s.Contains(2)
+Dim t As New Set<Integer>()
+t.Add(2)
+t.Add(3)
+Print s.Union(t), s.Intersect(t), s.Except(t)
+
+Dim q As New Queue<String>()
+q.Enqueue("a")
+q.Enqueue("b")
+Print q.Peek(), q.Dequeue(), q.Dequeue(), q.Count
+Dim st As New Stack<Integer>()
+st.Push(1)
+st.Push(2)
+st.Push(3)
+Print st.Peek(), st.Pop(), st.Pop(), st.Count
+For Each x In s
+    Print "set item " & x
+Next
+Try
+    q.Dequeue()
+Catch ex As InvalidOperationException
+    Print ex.Message
+End Try

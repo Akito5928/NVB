@@ -27,6 +27,11 @@ pub enum Ty {
     Pair(Box<Ty>, Box<Ty>),
     /// A user-defined class or interface (declared spelling).
     Class(String),
+    Set(Box<Ty>),
+    Queue(Box<Ty>),
+    Stack(Box<Ty>),
+    /// A user-defined enumeration (declared spelling).
+    Enum(String),
 }
 
 impl Ty {
@@ -82,6 +87,10 @@ impl fmt::Display for Ty {
             Ty::Dict(k, v) => write!(f, "Dictionary<{}, {}>", k, v),
             Ty::Pair(k, v) => write!(f, "KeyValuePair<{}, {}>", k, v),
             Ty::Class(n) => write!(f, "{}", n),
+            Ty::Enum(n) => write!(f, "{}", n),
+            Ty::Set(t) => write!(f, "Set<{}>", t),
+            Ty::Queue(t) => write!(f, "Queue<{}>", t),
+            Ty::Stack(t) => write!(f, "Stack<{}>", t),
         }
     }
 }
@@ -156,6 +165,7 @@ pub enum StmtKind {
     Module(ModuleDecl),
     Namespace(NamespaceDecl),
     Class(ClassDecl),
+    Enum(EnumDecl),
 }
 
 #[derive(Debug, Clone)]
@@ -246,6 +256,8 @@ pub struct Param {
     pub byref: bool,
     pub optional: bool,
     pub param_array: bool,
+    /// declared with `name()`: the type is an array of the written type
+    pub array_suffix: bool,
     pub default: Option<Expr>,
 }
 
@@ -421,4 +433,20 @@ pub struct ClassDecl {
     pub base: Option<TypeRef>,
     pub implements: Vec<TypeRef>,
     pub members: Vec<Member>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumMember {
+    pub name: String,
+    pub span: Span,
+    pub value: Option<Expr>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumDecl {
+    pub name: String,
+    pub span: Span,
+    pub underlying: Option<TypeRef>,
+    pub flags: bool,
+    pub members: Vec<EnumMember>,
 }

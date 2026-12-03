@@ -321,6 +321,67 @@ impl Vm {
         }
     }
 
+    fn find_enum(&self, args: &[Value]) -> Result<&nvb_compiler::EnumRt, RtErr> {
+        let name = args[0].display();
+        match self.bc.enums.iter().find(|e| e.name == name) {
+            Some(e) => Ok(e),
+            None => rt("InvalidOperationException", format!("unknown enum '{}'", name)),
+        }
+    }
+
+    fn enum_to_string(&self, args: &[Value]) -> Result<Value, RtErr> {
+        let en = self.find_enum(args)?;
+        let v = match &args[1] {
+            Value::Int(i) => *i,
+            Value::Nothing => return rt("NullReferenceException", "Object reference is Nothing"),
+            other => other.as_i64().unwrap_or(0) as i32,
+        };
+        if !en.flags {
+            return Ok(Value::str(match en.members.iter().find(|m| m.1 == v) {
+                Some(m) => m.0.clone(),
+                None => v.to_string(),
+            }));
+        }
+        if let Some(m) = en.members.iter().find(|m| m.1 == v) {
+            return Ok(Value::str(m.0.clone()));
+        }
+        let mut names = Vec::new();
+        let mut rest = v;
+        for m in &en.members {
+            if m.1 != 0 && (v & m.1) == m.1 {
+                names.push(m.0.clone());
+                rest &= !m.1;
+            }
+        }
+        if names.is_empty() || rest != 0 {
+            return Ok(Value::str(v.to_string()));
+        }
+        Ok(Value::str(names.join(", ")))
+    }
+
+    fn enum_parse(&self, args: &[Value]) -> Result<Value, RtErr> {
+        let en = self.find_enum(args)?;
+        let text = match &args[1] {
+            Value::Str(s) => s.to_string(),
+            _ => return rt("NullReferenceException", "Object reference is Nothing"),
+        };
+        let mut total: i32 = 0;
+        for part in text.split(',') {
+            let p = part.trim();
+            if p.is_empty() || (!en.flags && text.contains(',')) {
+                return rt("ArgumentException", format!("'{}' is not a valid value", text));
+            }
+            if let Some(m) = en.members.iter().find(|m| m.0.eq_ignore_ascii_case(p)) {
+                total |= m.1;
+            } else if let Ok(n) = p.parse::<i32>() {
+                total |= n;
+            } else {
+                return rt("ArgumentException", format!("'{}' is not a member of the enumeration", p));
+            }
+        }
+        Ok(Value::Int(total))
+    }
+
     fn pop(&mut self) -> Value {
         self.stack.pop().expect("VM stack underflow")
     }
@@ -489,7 +550,11 @@ impl Vm {
                 } else {
                     args
                 };
-                let r = call_builtin(&name, args, &mut *self.out)?;
+                let r = match name.as_str() {
+                    "Enum.ToString" => self.enum_to_string(&args)?,
+                    "Enum.Parse" => self.enum_parse(&args)?,
+                    _ => call_builtin(&name, args, &mut *self.out)?,
+                };
                 self.stack.push(r);
             }
             Op::CallMethod(n, argc) => {

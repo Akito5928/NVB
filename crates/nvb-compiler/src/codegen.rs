@@ -60,6 +60,7 @@ pub fn default_const(t: &Ty) -> Const {
         Ty::Long => Const::Long(0),
         Ty::Double | Ty::Single => Const::Double(0.0),
         Ty::Boolean => Const::Bool(false),
+        Ty::Enum(_) => Const::Int(0),
         Ty::Char => Const::Char('\0'),
         Ty::String => Const::Str(String::new()),
         _ => Const::Nothing,
@@ -238,7 +239,7 @@ impl Compiler {
                 self.expr(e);
                 self.emit(Op::Throw);
             }
-            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) => {}
+            StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Namespace(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {}
         }
     }
 
@@ -846,6 +847,32 @@ fn method_table(map: &HashMap<String, &ClassDecl>, c: &ClassDecl, depth: usize) 
     t
 }
 
+fn collect_enums(stmts: &[Stmt], out: &mut Vec<EnumRt>) {
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Enum(d) => {
+                let mut next: i64 = 0;
+                let mut members = Vec::new();
+                for m in &d.members {
+                    let v = match &m.value {
+                        Some(Expr { kind: ExprKind::Int(v), .. }) => *v,
+                        _ => next,
+                    };
+                    members.push((m.name.clone(), v as i32));
+                    next = if d.flags {
+                        if v <= 0 { 1 } else { v.saturating_mul(2) }
+                    } else {
+                        v + 1
+                    };
+                }
+                out.push(EnumRt { name: d.name.to_lowercase(), flags: d.flags, members });
+            }
+            StmtKind::Namespace(n) => collect_enums(&n.members, out),
+            _ => {}
+        }
+    }
+}
+
 /// Compile a checked program to bytecode.
 pub fn compile(prog: &Program) -> Bytecode {
     let mut funcs = Vec::new();
@@ -886,6 +913,7 @@ pub fn compile(prog: &Program) -> Bytecode {
         c.global_index.insert(g.clone(), i as u32);
     }
     c.bc.global_names = globals;
+    collect_enums(&prog.body, &mut c.bc.enums);
     for (i, src) in srcs.iter().enumerate() {
         let q = match src {
             FnSrc::Plain(f, _) => f.qname.clone(),
@@ -1019,7 +1047,7 @@ pub fn compile(prog: &Program) -> Bytecode {
     fn top_level(c: &mut Compiler, stmts: &[Stmt]) {
         for s in stmts {
             match &s.kind {
-                StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Class(_) => {}
+                StmtKind::Func(_) | StmtKind::Module(_) | StmtKind::Class(_) | StmtKind::Enum(_) => {}
                 StmtKind::Namespace(n) => top_level(c, &n.members),
                 _ => c.stmt(s),
             }

@@ -204,10 +204,16 @@ pub struct MethodSig {
     pub params: Vec<Ty>,
     pub min: usize,
     pub ret: Ty,
+    /// runtime method name when it differs from the source name
+    pub rt: Option<&'static str>,
 }
 
 fn m(params: Vec<Ty>, min: usize, ret: Ty) -> Option<MethodSig> {
-    Some(MethodSig { params, min, ret })
+    Some(MethodSig { params, min, ret, rt: None })
+}
+
+fn mr(params: Vec<Ty>, min: usize, ret: Ty, rt: &'static str) -> Option<MethodSig> {
+    Some(MethodSig { params, min, ret, rt: Some(rt) })
 }
 
 /// Instance method signature for `recv.name(...)`. `name` is lowercase.
@@ -243,6 +249,47 @@ pub fn method_sig(recv: &Ty, name: &str) -> Option<MethodSig> {
                 _ => None,
             }
         }
+        Set(t) => {
+            let t = (**t).clone();
+            let s = Set(Box::new(t.clone()));
+            match name {
+                "add" => mr(vec![t], 1, Boolean, "setadd"),
+                "remove" => m(vec![t], 1, Boolean),
+                "contains" => m(vec![t], 1, Boolean),
+                "clear" => m(vec![], 0, Unit),
+                "union" | "intersect" | "except" => {
+                    let rtn = match name {
+                        "union" => "union",
+                        "intersect" => "intersect",
+                        _ => "except",
+                    };
+                    mr(vec![s.clone()], 1, s, rtn)
+                }
+                _ => None,
+            }
+        }
+        Queue(t) => {
+            let t = (**t).clone();
+            match name {
+                "enqueue" => mr(vec![t], 1, Unit, "add"),
+                "dequeue" => m(vec![], 0, t),
+                "peek" => m(vec![], 0, t),
+                "contains" => m(vec![t], 1, Boolean),
+                "clear" => m(vec![], 0, Unit),
+                _ => None,
+            }
+        }
+        Stack(t) => {
+            let t = (**t).clone();
+            match name {
+                "push" => mr(vec![t], 1, Unit, "add"),
+                "pop" => m(vec![], 0, t),
+                "peek" => mr(vec![], 0, t, "peeklast"),
+                "contains" => m(vec![t], 1, Boolean),
+                "clear" => m(vec![], 0, Unit),
+                _ => None,
+            }
+        }
         Array(t) => {
             let t = (**t).clone();
             match name {
@@ -271,6 +318,7 @@ pub fn prop_sig(recv: &Ty, name: &str) -> Option<Ty> {
         (String, "length") => Some(Integer),
         (List(_), "count") => Some(Integer),
         (Array(_), "length") => Some(Integer),
+        (Set(_), "count") | (Queue(_), "count") | (Stack(_), "count") => Some(Integer),
         (Dict(..), "count") => Some(Integer),
         (Dict(k, _), "keys") => Some(List(k.clone())),
         (Dict(_, v), "values") => Some(List(v.clone())),

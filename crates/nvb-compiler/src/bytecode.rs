@@ -104,8 +104,17 @@ pub struct ClassRt {
     pub methods: std::collections::HashMap<String, u32>,
 }
 
+#[derive(Debug, Clone)]
+pub struct EnumRt {
+    /// lowercase enum name
+    pub name: String,
+    pub flags: bool,
+    pub members: Vec<(String, i32)>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Bytecode {
+    pub enums: Vec<EnumRt>,
     pub classes: Vec<ClassRt>,
     pub functions: Vec<Function>,
     pub consts: Vec<Const>,

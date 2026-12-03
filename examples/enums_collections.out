@@ -1,0 +1,19 @@
+East True True
+11
+heading East
+dir: South
+True
+North
+east or west
+Read, Write
+3 True
+0 1 6
+9
+x: x:a,b
+True True False 2 True
+[1, 2, 3] [2] [1]
+a a b 0
+3 3 2 1
+set item 1
+set item 2
+the Queue is empty

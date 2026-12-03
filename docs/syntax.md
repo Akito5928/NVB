@@ -64,6 +64,25 @@ Single inheritance (`Inherits`), several interfaces (`Implements A, B`), `MyBase
 use `Player?` to allow `Nothing`. `=` on objects compares references. Overriding `ToString` customises `Print`, `&`
 and interpolation. Fields and properties need an explicit `As Type`.
 
+## Enums, ParamArray, collections
+```vb
+Public Enum Direction
+    North
+    East = 10
+End Enum
+<Flags>
+Public Enum Permission
+    None = 0
+    Read
+    Write
+End Enum
+Dim p As Permission = Permission.Read Or Permission.Write   ' prints "Read, Write"
+Function Sum(ParamArray values() As Integer) As Integer
+Dim q As New Queue<String>() : Dim s As New Set<Integer>() : Dim st As New Stack<Integer>()
+```
+Enum values convert to integers with `CInt(e)`; integers convert back with `EnumName.FromValue(n)` (not range-checked);
+`EnumName.Parse("Name")` is case-insensitive. Iterating a `Stack` yields insertion order.
+
 ## Not implemented (parse error NVB1090 / semantic NVB2090-2091)
-Structure, Enum, generics, lambdas/closures, Async/Await, ByRef, ParamArray, Decimal, DateTime,
+Structure, generics, lambdas/closures, Async/Await, ByRef, ParamArray, Decimal, DateTime,
 TimeSpan, Set/Queue/Stack.

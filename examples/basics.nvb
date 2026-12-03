@@ -2,7 +2,7 @@
 Dim name As String = "NVB"
 Dim age As Integer = 20
 Dim score = 100
-Const AppName As String = "Next VBA"
+Const AppName As String = "Next VisualBasic"
 
 Print "Hello, " & name & "! " & $"age={age}, score={score}"
 Print AppName
