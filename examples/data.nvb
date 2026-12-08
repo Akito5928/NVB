@@ -1,0 +1,43 @@
+Imports NVB.Data
+
+Dim db = Db.Open(":memory:")
+db.Execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER, score REAL)")
+Print db.Execute("INSERT INTO users (name, age, score) VALUES (?, ?, ?)", "Alice", 30, 9.5)
+db.Execute("INSERT INTO users (name, age, score) VALUES (?, ?, ?)", "Bob", 25, 7.25)
+db.Execute("INSERT INTO users (name, age) VALUES (?, ?)", "Carol", 41)
+Print db.LastInsertId
+
+Dim reader = db.Query("SELECT id, name, age, score FROM users WHERE age >= ? ORDER BY age", 26)
+While reader.Read()
+    If reader.IsNull("score") Then
+        Print reader.GetInteger("id") & ": " & reader.GetString("name") & " (" & reader.GetInteger(2) & ") no score"
+    Else
+        Print reader.GetInteger("id") & ": " & reader.GetString("name") & " (" & reader.GetInteger(2) & ") " & reader.GetDouble("score")
+    End If
+End While
+reader.Close()
+
+Print db.Scalar("SELECT COUNT(*) FROM users")
+Print db.Scalar("SELECT name FROM users WHERE id = ?", 2)
+
+For Each row In db.QueryTable("SELECT name, age FROM users ORDER BY name")
+    Print row("name") & " is " & row("age")
+Next
+
+db.Begin()
+db.Execute("DELETE FROM users")
+Print db.Scalar("SELECT COUNT(*) FROM users")
+db.Rollback()
+Print db.Scalar("SELECT COUNT(*) FROM users")
+
+Try
+    db.Execute("INSERT INTO users (name) VALUES (NULL)")
+Catch ex As SqlException
+    Print "sql error caught"
+End Try
+Try
+    db.Query("SELEKT 1")
+Catch ex As Exception
+    Print "syntax error caught"
+End Try
+db.Close()

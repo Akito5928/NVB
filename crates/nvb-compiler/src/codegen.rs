@@ -66,6 +66,8 @@ pub fn default_const(t: &Ty) -> Const {
         Ty::Double | Ty::Single => Const::Double(0.0),
         Ty::Boolean => Const::Bool(false),
         Ty::Enum(_) => Const::Int(0),
+        Ty::DateTime => Const::DateTime(-62_135_596_800_000_000),
+        Ty::TimeSpan => Const::TimeSpan(0),
         Ty::Char => Const::Char('\0'),
         Ty::String => Const::Str(String::new()),
         _ => Const::Nothing,

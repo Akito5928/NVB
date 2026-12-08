@@ -9,6 +9,8 @@ pub enum Const {
     Double(f64),
     Char(char),
     Str(String),
+    DateTime(i64),
+    TimeSpan(i64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,27 @@
+Dim d = DateTime.Create(2026, 12, 5, 14, 30, 15)
+Print d
+Print d.Year, d.Month, d.Day, d.Hour, d.Minute, d.Second
+Print d.ToString("yyyy/MM/dd HH:mm"), d.ToString("d MMM")
+Print d.AddDays(30), d.AddMonths(2), d.AddYears(-1)
+Print d.DayOfWeek, d.DayOfYear, d.Date, d.TimeOfDay
+
+Dim a = DateTime.Create(2026, 1, 31)
+Print a.AddMonths(1)
+Dim span = DateTime.Create(2026, 12, 25) - DateTime.Create(2026, 12, 5)
+Print span, span.TotalDays, span.Days
+Dim t = TimeSpan.FromHours(1.5) + TimeSpan.FromMinutes(30)
+Print t, t.TotalMinutes, t * 2, -t
+Print d + TimeSpan.FromDays(1)
+Print d < d.AddSeconds(1), d = DateTime.Parse("2026-12-05 14:30:15"), d > DateTime.Parse("2027-01-01")
+Print DateTime.Parse("2024-02-29T10:00:00").AddYears(1)
+Print DateTime.IsLeapYear(2024), DateTime.DaysInMonth(2026, 2)
+Print DateTime.Create(1970, 1, 2).ToUnixSeconds()
+Dim n = DateTime.Now
+Print n > DateTime.Create(2020, 1, 1), DateTime.UtcNow.Year >= 2026
+Try
+    Print DateTime.Parse("not a date")
+Catch ex As FormatException
+    Print "bad date"
+End Try
+Dim empty As DateTime
+Print empty.Year

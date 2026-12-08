@@ -1,0 +1,48 @@
+Imports NVB.JSON
+Imports NVB.IO
+
+Dim text = "{""name"": ""Alice"", ""age"": 30, ""tags"": [""a"", ""b""], ""address"": {""city"": ""Kobe""}, ""active"": true, ""none"": null}"
+Dim doc = Json.Parse(text)
+Print doc.Get("name").AsString(), doc.Get("age").AsInteger() + 1
+Print doc.Get("address").Get("city").AsString()
+Print doc.Get("tags").Count, doc.Get("tags").At(1).AsString()
+Print doc.Get("active").AsBoolean(), doc.Get("none").IsNull, doc.Has("missing")
+
+doc.Set("age", 31)
+doc.Get("tags").Add("c")
+Print doc.ToString()
+
+Dim obj = Json.NewObject()
+obj.Set("id", 1)
+obj.Set("ratio", 0.5)
+obj.Set("label", "x""y")
+Dim arr = Json.NewArray()
+arr.Add(1)
+arr.Add("two")
+arr.Add(Json.Null())
+obj.Set("items", arr)
+Print obj
+Print obj.ToPrettyString()
+
+Dim d As New Dictionary(Of String, Object)()
+d("n") = 5
+d("list") = [1, 2, 3]
+Print Json.Serialize(d)
+
+Dim back = Json.Deserialize("{""a"": [1, 2, {""b"": ""c""}]}")
+Print back
+
+File.WriteAllText("/tmp/nvb_json_test.json", Json.Serialize(d))
+Print Json.ParseFile("/tmp/nvb_json_test.json").Get("n").AsInteger()
+File.Delete("/tmp/nvb_json_test.json")
+
+Try
+    Json.Parse("{""a"": }")
+Catch ex As FormatException
+    Print "bad json: " & ex.Message
+End Try
+Try
+    Print doc.Get("missing")
+Catch ex As KeyNotFoundException
+    Print "no key"
+End Try

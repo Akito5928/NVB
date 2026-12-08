@@ -1,0 +1,28 @@
+Imports NVB.Web
+Imports NVB.JSON
+Imports NVB.System
+
+Sub Main()
+    Dim server = WebServer.Create(8080)
+
+    server.Get("/", Function(request) "Hello from Next VisualBasic!")
+
+    server.Get("/users/:id", Function(request)
+        Dim user = Json.NewObject()
+        user.Set("id", request.Param("id"))
+        user.Set("name", "User " & request.Param("id"))
+        Return user
+    End Function)
+
+    server.Post("/echo", Function(request) Web.Text(request.Body))
+
+    server.Get("/visits", Function(request)
+        Dim n = 1
+        If request.Session.ContainsKey("n") Then n = CInt(request.Session("n")) + 1
+        request.Session("n") = n
+        Return "visit " & n
+    End Function)
+
+    Print "Listening on http://localhost:" & server.Port
+    server.Start()
+End Sub

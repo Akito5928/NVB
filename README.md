@@ -5,9 +5,9 @@
 NVB keeps the readable syntax of Visual Basic and removes the dependency on Office: a standalone,
 statically typed, null-safe language with a compiler, a bytecode VM and a CLI, written in Rust.
 
-> **Status: 0.4 (milestone 4).** The language core, classes/interfaces/inheritance, compiler pipeline, VM, CLI and a first
+> **Status: 0.5 (milestone 5).** The language core, classes/interfaces/inheritance, compiler pipeline, VM, CLI and a first
 > standard library slice work and are tested. Many parts of the master specification are **not
-> implemented yet** (async, GUI, Web, Net, Data, JSON, package manager ...).
+> implemented yet** (async, GUI, Graphics, multi-file projects, package manager ...).
 > See [docs/STATUS.md](docs/STATUS.md) for the exact list. This is not a 1.0 release.
 
 ```vb

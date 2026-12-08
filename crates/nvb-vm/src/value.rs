@@ -60,6 +60,25 @@ pub enum Value {
     Obj(Rc<RefCell<Object>>),
     Cell(Rc<RefCell<Value>>),
     Closure(Rc<Closure>),
+    /// microseconds since 1970-01-01 (wall-clock time)
+    DateTime(i64),
+    /// microseconds
+    TimeSpan(i64),
+    Native(Rc<RefCell<NativeObj>>),
+}
+
+/// Objects implemented by the runtime library (JSON, HTTP, databases, sockets, servers).
+#[derive(Debug)]
+pub enum NativeObj {
+    Json(crate::json::JsonRef),
+    Http(crate::net::HttpResp),
+    Db(crate::data::Database),
+    Reader(crate::data::Reader),
+    Tcp(crate::net::TcpConn),
+    TcpServer(std::net::TcpListener),
+    Udp(std::net::UdpSocket),
+    Server(Rc<crate::web::ServerState>),
+    Request(Rc<crate::web::Request>),
 }
 
 /// Runtime error that becomes an NVB exception.
@@ -165,6 +184,19 @@ impl Value {
             Value::Obj(o) => o.borrow().name.to_string(),
             Value::Cell(c) => c.borrow().display(),
             Value::Closure(_) => "<function>".into(),
+            Value::DateTime(t) => crate::datetime::format(*t, "yyyy-MM-dd HH:mm:ss"),
+            Value::TimeSpan(t) => crate::datetime::span_to_string(*t),
+            Value::Native(n) => match &*n.borrow() {
+                NativeObj::Json(j) => crate::json::to_string(&j.borrow(), false),
+                NativeObj::Http(r) => format!("HttpResponse({})", r.status),
+                NativeObj::Db(_) => "Database".into(),
+                NativeObj::Reader(_) => "DataReader".into(),
+                NativeObj::Tcp(_) => "TcpClient".into(),
+                NativeObj::TcpServer(_) => "TcpServer".into(),
+                NativeObj::Udp(_) => "UdpSocket".into(),
+                NativeObj::Server(_) => "WebServer".into(),
+                NativeObj::Request(r) => format!("{} {}", r.method, r.path),
+            },
         }
     }
 
@@ -187,6 +219,7 @@ impl Value {
 
 pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
+        (Value::DateTime(x), Value::DateTime(y)) | (Value::TimeSpan(x), Value::TimeSpan(y)) => Some(x.cmp(y)),
         (Value::Str(x), Value::Str(y)) => Some(x.cmp(y)),
         (Value::Char(x), Value::Char(y)) => Some(x.cmp(y)),
         (Value::Bool(x), Value::Bool(y)) => Some(x.cmp(y)),
@@ -210,6 +243,7 @@ pub fn equals(a: &Value, b: &Value) -> bool {
         (Value::Exc(x), Value::Exc(y)) => Rc::ptr_eq(x, y),
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
         (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
+        (Value::Native(x), Value::Native(y)) => Rc::ptr_eq(x, y),
         (Value::Pair(x), Value::Pair(y)) => equals(&x.0, &y.0) && equals(&x.1, &y.1),
         _ => compare(a, b) == Some(Ordering::Equal),
     }

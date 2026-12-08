@@ -50,6 +50,19 @@ fn arith(op: &Op, a: &Value, b: &Value) -> Result<Value, RtErr> {
     if let (Op::Add, Str(x), Str(y)) = (op, a, b) {
         return Ok(Value::str(format!("{}{}", x, y)));
     }
+    if matches!(a, DateTime(_) | TimeSpan(_)) || matches!(b, DateTime(_) | TimeSpan(_)) {
+        let c = match op {
+            Op::Add => '+',
+            Op::Sub => '-',
+            Op::Mul => '*',
+            Op::Div => '/',
+            _ => '?',
+        };
+        return match crate::datetime::arith(c, a, b) {
+            Some(r) => r,
+            None => rt("InvalidCastException", "this operator cannot be applied to date/time values"),
+        };
+    }
     if matches!(a, Nothing) || matches!(b, Nothing) {
         return rt("NullReferenceException", "Object reference is Nothing");
     }
@@ -162,6 +175,8 @@ impl Vm {
                 Const::Double(d) => Value::Double(*d),
                 Const::Char(c) => Value::Char(*c),
                 Const::Str(s) => Value::str(s),
+                Const::DateTime(t) => Value::DateTime(*t),
+                Const::TimeSpan(t) => Value::TimeSpan(*t),
             })
             .collect();
         let globals = vec![Value::Nothing; bc.global_names.len()];
@@ -181,6 +196,8 @@ impl Vm {
                         Const::Double(d) => Value::Double(*d),
                         Const::Char(c) => Value::Char(*c),
                         Const::Str(s) => Value::str(s),
+                        Const::DateTime(t) => Value::DateTime(*t),
+                        Const::TimeSpan(t) => Value::TimeSpan(*t),
                     })
                     .collect(),
             })
@@ -289,7 +306,7 @@ impl Vm {
         }
     }
 
-    fn call_value_sync(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RtErr> {
+    pub(crate) fn call_value_sync(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RtErr> {
         match f {
             Value::Closure(c) => {
                 let mut all: Vec<Value> = c.caps.iter().map(|cap| Value::Cell(cap.clone())).collect();
@@ -393,6 +410,68 @@ impl Vm {
             Value::Char(_) => target == "char",
             Value::Exc(e) => target == "exception" || e.kind.eq_ignore_ascii_case(target) || crate::builtins::exc_is_a(&e.kind, target),
             _ => false,
+        }
+    }
+
+    fn native_prop(&mut self, recv: &Value, name: &str) -> Result<Value, RtErr> {
+        match recv {
+            Value::DateTime(_) | Value::TimeSpan(_) => crate::datetime::get_prop(recv, name),
+            Value::Native(n) => {
+                let b = n.borrow();
+                match &*b {
+                    NativeObj::Json(j) => crate::json::get_prop(j, name),
+                    NativeObj::Http(r) => crate::net::http_prop(r, name),
+                    NativeObj::Db(d) => crate::data::db_prop(d, name),
+                    NativeObj::Reader(r) => crate::data::reader_prop(r, name),
+                    NativeObj::Tcp(c) => match name {
+                        "connected" => Ok(Value::Bool(c.reader.is_some())),
+                        _ => rt("InvalidOperationException", format!("TcpClient has no property '{}'", name)),
+                    },
+                    NativeObj::TcpServer(l) => match name {
+                        "port" => Ok(Value::Int(l.local_addr().map(|a| a.port() as i32).unwrap_or(0))),
+                        _ => rt("InvalidOperationException", format!("TcpServer has no property '{}'", name)),
+                    },
+                    NativeObj::Udp(u) => match name {
+                        "port" => Ok(Value::Int(u.local_addr().map(|a| a.port() as i32).unwrap_or(0))),
+                        _ => rt("InvalidOperationException", format!("UdpSocket has no property '{}'", name)),
+                    },
+                    NativeObj::Server(s) => crate::web::server_prop(s, name),
+                    NativeObj::Request(r) => crate::web::request_prop(r, name),
+                }
+            }
+            _ => rt("InvalidOperationException", "not a native value"),
+        }
+    }
+
+    fn native_call(&mut self, recv: &Value, name: &str, args: Vec<Value>) -> Result<Value, RtErr> {
+        match recv {
+            Value::DateTime(_) | Value::TimeSpan(_) => crate::datetime::call_method(recv, name, &args),
+            Value::Native(n) => {
+                enum K {
+                    Server(Rc<crate::web::ServerState>),
+                    Other,
+                }
+                let k = match &*n.borrow() {
+                    NativeObj::Server(s) => K::Server(s.clone()),
+                    _ => K::Other,
+                };
+                if let K::Server(s) = k {
+                    return crate::web::server_method(self, &s, name, &args);
+                }
+                let mut b = n.borrow_mut();
+                match &mut *b {
+                    NativeObj::Json(j) => crate::json::call_method(j, name, &args),
+                    NativeObj::Http(r) => crate::net::http_method(r, name, &args),
+                    NativeObj::Db(d) => crate::data::db_method(d, name, &args),
+                    NativeObj::Reader(r) => crate::data::reader_method(r, name, &args),
+                    NativeObj::Tcp(c) => crate::net::tcp_method(c, name, &args),
+                    NativeObj::TcpServer(l) => crate::net::tcp_server_method(l, name),
+                    NativeObj::Udp(u) => crate::net::udp_method(u, name, &args),
+                    NativeObj::Request(r) => crate::web::request_method(r, name, &args),
+                    NativeObj::Server(_) => unreachable!(),
+                }
+            }
+            _ => rt("InvalidOperationException", "not a native value"),
         }
     }
 
@@ -533,6 +612,7 @@ impl Vm {
                     Value::Int(i) => i.checked_neg().map(Value::Int).map_or_else(|| rt("OverflowException", "negation overflow"), Ok)?,
                     Value::Long(i) => i.checked_neg().map(Value::Long).map_or_else(|| rt("OverflowException", "negation overflow"), Ok)?,
                     Value::Double(d) => Value::Double(-d),
+                    Value::TimeSpan(t) => Value::TimeSpan(-t),
                     Value::Nothing => return rt("NullReferenceException", "Object reference is Nothing"),
                     _ => return rt("InvalidCastException", "a number was expected"),
                 };
@@ -673,6 +753,11 @@ impl Vm {
                 let args = self.pop_n(argc as usize);
                 let recv = self.pop();
                 let name = self.bc.names[n as usize].clone();
+                if matches!(recv, Value::Native(_) | Value::DateTime(_) | Value::TimeSpan(_)) {
+                    let r = self.native_call(&recv, &name, args)?;
+                    self.stack.push(r);
+                    return Ok(false);
+                }
                 if let (Value::List(l) | Value::Array(l), true) = (&recv, matches!(name.as_str(), "foreach" | "where" | "select" | "any" | "all")) {
                     let items = l.borrow().clone();
                     if let Some(r) = self.functional_method(&name, items, args[0].clone())? {
@@ -686,6 +771,11 @@ impl Vm {
             Op::GetProp(n) => {
                 let recv = self.pop();
                 let name = self.bc.names[n as usize].clone();
+                if matches!(recv, Value::Native(_) | Value::DateTime(_) | Value::TimeSpan(_)) {
+                    let r = self.native_prop(&recv, &name)?;
+                    self.stack.push(r);
+                    return Ok(false);
+                }
                 if let Value::Obj(o) = &recv {
                     let o = o.borrow();
                     return match self.classes[o.class].field_index.get(&name) {

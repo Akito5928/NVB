@@ -7,7 +7,7 @@ use std::rc::Rc;
 pub const EXCEPTIONS: &[&str] = &[
     "Exception", "ArithmeticException", "DivideByZeroException", "OverflowException", "IndexOutOfRangeException",
     "KeyNotFoundException", "InvalidCastException", "FormatException", "ArgumentException", "IOException",
-    "NullReferenceException", "InvalidOperationException", "AssertionException",
+    "NullReferenceException", "InvalidOperationException", "AssertionException", "NetworkException", "SqlException",
 ];
 
 pub fn canonical_exc(name: &str) -> &'static str {
@@ -432,6 +432,21 @@ fn read_line(out: &mut dyn Write) -> Option<String> {
 }
 
 pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Value, RtErr> {
+    if name.starts_with("Json.") {
+        return crate::json::call_static(name, &a);
+    }
+    if name.starts_with("DateTime.") || name.starts_with("TimeSpan.") {
+        return crate::datetime::call_static(name, &a);
+    }
+    if name.starts_with("Http.") || name.starts_with("Dns.") || name.starts_with("Tcp.") || name.starts_with("Udp.") {
+        return crate::net::call_static(name, &a);
+    }
+    if name == "Db.Open" {
+        return crate::data::open(&a[0].display());
+    }
+    if name.starts_with("Web.") || name.starts_with("WebServer.") {
+        return crate::web::call_static(name, &a);
+    }
     let s = |i: usize| str_arg(&a[i]);
     Ok(match name {
         // ---- VB-style functions

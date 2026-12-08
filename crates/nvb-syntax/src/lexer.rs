@@ -48,6 +48,12 @@ struct Lexer {
     line: u32,
     col: u32,
     depth: i32,
+    /// for every open bracket: is it the parameter list of a lambda (`Function(` / `Sub(`)?
+    paren_kinds: Vec<bool>,
+    /// token index of the `)` that closed the most recent lambda parameter list
+    lambda_hdr: Option<usize>,
+    /// paren depths saved while inside multi-line lambda bodies
+    lambda_stack: Vec<i32>,
     toks: Vec<Token>,
     diags: Vec<Diagnostic>,
 }
@@ -276,6 +282,15 @@ impl Lexer {
                 }
                 '\n' => {
                     self.bump();
+                    // `Function(x)` + newline inside brackets starts a multi-line lambda body
+                    if let Some(i) = self.lambda_hdr {
+                        let after_hdr = i + 1 == self.toks.len() || matches!(self.toks.get(i + 1).map(|t| &t.tok), Some(Tok::Kw("as")));
+                        if after_hdr {
+                            self.lambda_stack.push(self.depth);
+                            self.depth = 0;
+                            self.lambda_hdr = None;
+                        }
+                    }
                     if self.depth <= 0 && !matches!(self.toks.last().map(|t| &t.tok), Some(Tok::Newline) | None) {
                         self.push(Tok::Newline, span, String::new());
                     }
@@ -310,7 +325,15 @@ impl Lexer {
                     }
                     let lower = s.to_lowercase();
                     match keyword(&lower) {
-                        Some(k) => self.push(Tok::Kw(k), span, s),
+                        Some(k) => {
+                            let prev_end = matches!(self.toks.last().map(|t| &t.tok), Some(Tok::Kw("end")));
+                            self.push(Tok::Kw(k), span, s);
+                            if prev_end && (k == "function" || k == "sub") {
+                                if let Some(d) = self.lambda_stack.pop() {
+                                    self.depth = d;
+                                }
+                            }
+                        }
                         None => self.push(Tok::Ident(s.clone()), span, s),
                     }
                 }
@@ -384,8 +407,16 @@ impl Lexer {
             Some(op) => {
                 if op == "(" || op == "[" {
                     self.depth += 1;
+                    let lambda = op == "(" && matches!(self.toks.last().map(|t| &t.tok), Some(Tok::Kw("function")) | Some(Tok::Kw("sub")));
+                    self.paren_kinds.push(lambda);
                 } else if op == ")" || op == "]" {
                     self.depth = (self.depth - 1).max(0);
+                    let was_lambda = self.paren_kinds.pop().unwrap_or(false);
+                    self.push(Tok::Op(op), span, op.to_string());
+                    if was_lambda && op == ")" {
+                        self.lambda_hdr = Some(self.toks.len() - 1);
+                    }
+                    return;
                 }
                 self.push(Tok::Op(op), span, op.to_string());
             }
@@ -401,6 +432,9 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<Diagnostic>) {
         line: 1,
         col: 1,
         depth: 0,
+        paren_kinds: Vec::new(),
+        lambda_hdr: None,
+        lambda_stack: Vec::new(),
         toks: Vec::new(),
         diags: Vec::new(),
     };

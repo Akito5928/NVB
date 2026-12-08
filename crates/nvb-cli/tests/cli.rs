@@ -289,3 +289,132 @@ fn cast_and_using_diagnostics_and_semantics() {
     assert!(ok, "{}", err);
     assert_eq!(out, "d\n1\nd\nx\n");
 }
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn http(port: u16, request: &str) -> String {
+    use std::io::{Read, Write};
+    let mut tries = 0;
+    let mut s = loop {
+        match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(s) => break s,
+            Err(_) if tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => panic!("cannot connect: {}", e),
+        }
+    };
+    s.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+    s.write_all(request.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out
+}
+
+#[test]
+fn web_server_routes_json_sessions_and_static_files() {
+    let port = free_port();
+    let dir = tmp_dir("web");
+    std::fs::create_dir_all(dir.join("public")).unwrap();
+    std::fs::write(dir.join("public/hello.txt"), "static file").unwrap();
+    let src = format!(
+        "Imports NVB.Web\nImports NVB.JSON\nDim server = WebServer.Create({})\nserver.StaticFiles(\"/static\", \"{}\")\nserver.Use(Function(request)\n    If request.Path = \"/blocked\" Then Return Web.Status(403, \"nope\")\n    Return Nothing\nEnd Function)\nserver.Get(\"/\", Function(request) \"Hello from NVB\")\nserver.Get(\"/users/:id\", Function(request)\n    Dim o = Json.NewObject()\n    o.Set(\"id\", request.Param(\"id\"))\n    o.Set(\"q\", request.Query(\"q\") ?? \"none\")\n    Return o\nEnd Function)\nserver.Post(\"/echo\", Function(request) request.Body)\nserver.Get(\"/boom\", Function(request) 1 \\ 0)\nserver.Get(\"/visits\", Function(request)\n    Dim n = 1\n    If request.Session.ContainsKey(\"n\") Then n = CInt(request.Session(\"n\")) + 1\n    request.Session(\"n\") = n\n    Return \"visit \" & n\nEnd Function)\nserver.HandleRequests(11)\nPrint \"done\"\n",
+        port,
+        dir.join("public").to_string_lossy().replace('\\', "/")
+    );
+    let f = dir.join("srv.nvb");
+    std::fs::write(&f, src).unwrap();
+    let mut child = Command::new(bin()).arg("run").arg(&f).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let r = http(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 200"), "{}", r);
+    assert!(r.ends_with("Hello from NVB"), "{}", r);
+    let r = http(port, "GET /users/42?q=a%20b HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.contains("application/json"), "{}", r);
+    assert!(r.ends_with("{\"id\":\"42\",\"q\":\"a b\"}"), "{}", r);
+    let r = http(port, "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\nhello");
+    assert!(r.ends_with("hello"), "{}", r);
+    let r = http(port, "GET /nothing HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 404"), "{}", r);
+    let r = http(port, "DELETE / HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 405"), "{}", r);
+    let r = http(port, "GET /blocked HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 403") && r.ends_with("nope"), "{}", r);
+    let r = http(port, "GET /boom HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 500"), "{}", r);
+    let r = http(port, "GET /static/hello.txt HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("static file"), "{}", r);
+    let r = http(port, "GET /static/../srv.nvb HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.starts_with("HTTP/1.1 403"), "{}", r);
+    let r = http(port, "GET /visits HTTP/1.1\r\nHost: x\r\n\r\n");
+    assert!(r.ends_with("visit 1"), "{}", r);
+    let cookie = r.lines().find(|l| l.to_lowercase().starts_with("set-cookie:")).expect("session cookie").split(':').nth(1).unwrap().split(';').next().unwrap().trim().to_string();
+    let r = http(port, &format!("GET /visits HTTP/1.1\r\nHost: x\r\nCookie: {}\r\n\r\n", cookie));
+    assert!(r.ends_with("visit 2"), "{}", r);
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("done"), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn http_client_and_tcp() {
+    use std::io::{Read, Write};
+    // a tiny HTTP server answering one request (with a chunked body), then a TCP line echo
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        let n = s.read(&mut buf).unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        assert!(req.starts_with("GET /hi HTTP/1.1"), "{}", req);
+        s.write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Test: yes\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n").unwrap();
+        let (mut s2, _) = l.accept().unwrap();
+        let n = s2.read(&mut buf).unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).starts_with("POST /p HTTP/1.1"));
+        s2.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone").unwrap();
+        let (mut s3, _) = l.accept().unwrap();
+        let n = s3.read(&mut buf).unwrap();
+        let line = String::from_utf8_lossy(&buf[..n]).to_string();
+        s3.write_all(format!("echo:{}", line).as_bytes()).unwrap();
+    });
+    let src = format!(
+        "Imports NVB.Net\nDim r = Http.Get(\"http://127.0.0.1:{p}/hi\")\nPrint r.StatusCode, r.Ok, r.Text, r.Header(\"x-test\")\nDim p = Http.Post(\"http://127.0.0.1:{p}/p\", \"data\")\nPrint p.StatusCode, p.Ok, p.Text\nDim c = Tcp.Connect(\"127.0.0.1\", {p})\nc.Send(\"ping\\n\")\nPrint c.ReceiveLine()\nc.Close()\nTry\n    Http.Get(\"http://127.0.0.1:1/\")\nCatch ex As NetworkException\n    Print \"network error\"\nEnd Try\nTry\n    Http.GetString(\"ftp://x\")\nCatch ex As Exception\n    Print \"bad url\"\nEnd Try\nPrint Dns.Resolve(\"127.0.0.1\")\n",
+        p = port
+    );
+    let src = src.replace("\\n\")", "\" & Chr(10))");
+    let (out, err, ok) = run_src("http_client", &src);
+    t.join().unwrap();
+    assert!(ok, "{}", err);
+    assert_eq!(out, "200 True hello world yes\n404 False gone\necho:ping\nnetwork error\nbad url\n127.0.0.1\n");
+}
+
+#[test]
+fn udp_and_tcp_server_roundtrip() {
+    let src = "Imports NVB.Net\nDim u = Udp.Bind(0)\nu.SendTo(\"127.0.0.1\", u.Port, \"hi udp\")\nPrint u.Receive(2000)\nPrint u.Receive(50) = Nothing\nu.Close()\nDim srv = Tcp.Listen(0)\nDim client = Tcp.Connect(\"127.0.0.1\", srv.Port)\nclient.Send(\"line one\" & Chr(10))\nDim peer = srv.Accept()\nPrint peer.ReceiveLine()\npeer.Send(\"reply\" & Chr(10))\nPrint client.ReceiveLine(), client.Connected\nclient.Close()\nPrint client.Connected\n";
+    let (out, err, ok) = run_src("udp_tcp", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "hi udp\nTrue\nline one\nreply True\nFalse\n");
+}
+
+#[test]
+fn datetime_arithmetic_and_formats() {
+    let src = "Dim a = DateTime.Create(2026, 3, 31, 23, 59, 58)\nPrint a.AddSeconds(3)\nPrint a.AddMonths(11).ToString(\"dddd, d MMMM yyyy\")\nPrint (DateTime.Create(2026, 3, 1) - DateTime.Create(2026, 2, 1)).Days\nPrint TimeSpan.FromSeconds(3725), TimeSpan.FromMilliseconds(1500)\nPrint DateTime.Create(2000, 2, 29).DayOfWeek, DateTime.Create(2026, 12, 31).DayOfYear\nTry\n    Print DateTime.Create(2026, 2, 30)\nCatch ex As ArgumentException\n    Print \"invalid\"\nEnd Try\n";
+    let (out, err, ok) = run_src("dt", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "2026-04-01 00:00:01\nSunday, 28 February 2027\n28\n01:02:05 00:00:01.5\n2 365\ninvalid\n");
+}
+
+#[test]
+fn library_imports_are_required() {
+    for (name, src, needle) in [
+        ("need_json", "Print Json.NewObject()\n", "Imports NVB.JSON"),
+        ("need_data", "Dim d = Db.Open(\":memory:\")\n", "Imports NVB.Data"),
+        ("need_web", "Dim s As WebServer\n", "Imports NVB.Web"),
+    ] {
+        let (_, err, ok) = run_src(name, src);
+        assert!(!ok);
+        assert!(err.contains(needle), "{}: {}", name, err);
+    }
+}

@@ -15,16 +15,15 @@ pub const KNOWN_EXCEPTIONS: &[&str] = &[
     "NullReferenceException",
     "InvalidOperationException",
     "AssertionException",
+    "NetworkException",
+    "SqlException",
 ];
 
 /// Namespaces named by the specification that have no implementation yet.
-pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &[
-    "nvb.json", "nvb.net", "nvb.gui", "nvb.graphics", "nvb.data", "nvb.web", "nvb.threading",
-    "nvb.security",
-];
+pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &["nvb.gui", "nvb.graphics", "nvb.threading", "nvb.security"];
 
 pub const IMPLEMENTED_NAMESPACES: &[&str] =
-    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing"];
+    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing", "nvb.json", "nvb.net", "nvb.data", "nvb.web"];
 
 /// (full name, params, return). Params: comma separated, `=` suffix marks optional,
 /// `|` separates alternatives, `Num` is any numeric type. Return `=Num` is the promoted numeric type.
@@ -97,6 +96,50 @@ pub const BUILTINS: &[(&str, &str, &str)] = &[
     ("Console.ReadLine", "", "String?"),
     ("Console.Write", "Object", "Unit"),
     ("Console.WriteLine", "Object=", "Unit"),
+    // DateTime / TimeSpan
+    ("DateTime.Create", "Integer,Integer,Integer,Integer=,Integer=,Integer=", "DateTime"),
+    ("DateTime.Parse", "String", "DateTime"),
+    ("DateTime.FromUnixSeconds", "Long", "DateTime"),
+    ("DateTime.IsLeapYear", "Integer", "Boolean"),
+    ("DateTime.DaysInMonth", "Integer,Integer", "Integer"),
+    ("TimeSpan.FromDays", "Double", "TimeSpan"),
+    ("TimeSpan.FromHours", "Double", "TimeSpan"),
+    ("TimeSpan.FromMinutes", "Double", "TimeSpan"),
+    ("TimeSpan.FromSeconds", "Double", "TimeSpan"),
+    ("TimeSpan.FromMilliseconds", "Double", "TimeSpan"),
+    // NVB.JSON
+    ("Json.Parse", "String", "JsonValue"),
+    ("Json.ParseFile", "String", "JsonValue"),
+    ("Json.NewObject", "", "JsonValue"),
+    ("Json.NewArray", "", "JsonValue"),
+    ("Json.Null", "", "JsonValue"),
+    ("Json.FromString", "String", "JsonValue"),
+    ("Json.FromInteger", "Long", "JsonValue"),
+    ("Json.FromDouble", "Double", "JsonValue"),
+    ("Json.FromBoolean", "Boolean", "JsonValue"),
+    ("Json.Serialize", "Object", "String"),
+    ("Json.SerializePretty", "Object", "String"),
+    ("Json.Deserialize", "String", "Object"),
+    ("Json.WriteFile", "String,Object", "Unit"),
+    // NVB.Net
+    ("Http.Get", "String", "HttpResponse"),
+    ("Http.GetString", "String", "String"),
+    ("Http.Post", "String,String,String=", "HttpResponse"),
+    ("Http.Put", "String,String,String=", "HttpResponse"),
+    ("Http.Delete", "String", "HttpResponse"),
+    ("Dns.Resolve", "String", "String"),
+    ("Tcp.Connect", "String,Integer", "TcpClient"),
+    ("Tcp.Listen", "Integer", "TcpServer"),
+    ("Udp.Bind", "Integer", "UdpSocket"),
+    // NVB.Data
+    ("Db.Open", "String", "Database"),
+    // NVB.Web
+    ("WebServer.Create", "Integer", "WebServer"),
+    ("Web.Json", "Object", "HttpResponse"),
+    ("Web.Text", "String,Integer=", "HttpResponse"),
+    ("Web.Html", "String", "HttpResponse"),
+    ("Web.Redirect", "String", "HttpResponse"),
+    ("Web.Status", "Integer,String", "HttpResponse"),
     // NVB.Testing
     ("Assert.True", "Boolean,String=", "Unit"),
     ("Assert.False", "Boolean,String=", "Unit"),
@@ -119,11 +162,15 @@ pub const STATIC_PROPS: &[(&str, &str)] = &[
     ("Environment.NewLine", "String"),
     ("Environment.OSName", "String"),
     ("Environment.CurrentDirectory", "String"),
+    ("DateTime.Now", "DateTime"),
+    ("DateTime.UtcNow", "DateTime"),
+    ("DateTime.Today", "DateTime"),
+    ("TimeSpan.Zero", "TimeSpan"),
 ];
 
 pub const CLASSES: &[&str] = &[
     "Math", "String", "Integer", "Long", "Double", "Boolean", "File", "Directory", "Path", "Environment",
-    "Console", "Assert",
+    "Console", "Assert", "DateTime", "TimeSpan", "Json", "Http", "Dns", "Tcp", "Udp", "Db", "Web", "WebServer",
 ];
 
 /// Import required to use a class (lowercase namespace), if any.
@@ -132,6 +179,10 @@ pub fn class_import(class: &str) -> Option<&'static str> {
         "File" | "Directory" | "Path" => Some("nvb.io"),
         "Environment" => Some("nvb.system"),
         "Assert" => Some("nvb.testing"),
+        "Json" => Some("nvb.json"),
+        "Http" | "Dns" | "Tcp" | "Udp" => Some("nvb.net"),
+        "Db" => Some("nvb.data"),
+        "Web" | "WebServer" => Some("nvb.web"),
         _ => None,
     }
 }
@@ -140,7 +191,64 @@ pub fn canonical_class(name: &str) -> Option<&'static str> {
     CLASSES.iter().copied().find(|c| c.eq_ignore_ascii_case(name))
 }
 
+pub const NATIVE_TYPES: &[&str] = &[
+    "JsonValue", "HttpResponse", "HttpRequest", "Database", "DataReader", "TcpClient", "TcpServer", "UdpSocket", "WebServer",
+];
+
+/// Import that makes a native type name usable (any one of them).
+pub fn native_type_imports(name: &str) -> &'static [&'static str] {
+    match name {
+        "JsonValue" => &["nvb.json"],
+        "HttpResponse" => &["nvb.net", "nvb.web"],
+        "HttpRequest" | "WebServer" => &["nvb.web"],
+        "Database" | "DataReader" => &["nvb.data"],
+        _ => &["nvb.net"],
+    }
+}
+
+pub fn canonical_native(name: &str) -> Option<&'static str> {
+    NATIVE_TYPES.iter().copied().find(|n| n.eq_ignore_ascii_case(name))
+}
+
+fn split_top(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
 pub fn parse_ty(s: &str) -> Ty {
+    let s = s.trim();
+    if let Some(inner) = s.strip_suffix('?') {
+        return Ty::Nullable(Box::new(parse_ty(inner)));
+    }
+    if let Some(open) = s.find('<') {
+        let name = &s[..open];
+        let args: Vec<Ty> = split_top(&s[open + 1..s.len() - 1]).into_iter().map(parse_ty).collect();
+        return match name {
+            "Array" => Ty::Array(Box::new(args[0].clone())),
+            "List" => Ty::List(Box::new(args[0].clone())),
+            "Dictionary" => Ty::Dict(Box::new(args[0].clone()), Box::new(args[1].clone())),
+            "Func" => {
+                let mut a = args;
+                let r = a.pop().unwrap();
+                Ty::Func(a, Box::new(r))
+            }
+            "Action" => Ty::Func(args, Box::new(Ty::Unit)),
+            other => panic!("bad builtin type {}", other),
+        };
+    }
     match s {
         "Integer" => Ty::Integer,
         "Long" => Ty::Long,
@@ -153,10 +261,12 @@ pub fn parse_ty(s: &str) -> Ty {
         "Byte" => Ty::Byte,
         "Short" => Ty::Short,
         "Single" => Ty::Single,
-        "String?" => Ty::Nullable(Box::new(Ty::String)),
-        "Array<String>" => Ty::Array(Box::new(Ty::String)),
-        "List<String>" => Ty::List(Box::new(Ty::String)),
-        other => panic!("bad builtin type {}", other),
+        "DateTime" => Ty::DateTime,
+        "TimeSpan" => Ty::TimeSpan,
+        n => match canonical_native(n) {
+            Some(c) => Ty::Native(c.to_string()),
+            None => panic!("bad builtin type {}", n),
+        },
     }
 }
 
@@ -173,15 +283,24 @@ pub struct BSig {
     pub params: Vec<BParam>,
     pub ret: Ty,
     pub ret_num: bool,
+    /// the last parameter may repeat
+    pub variadic: bool,
 }
 
-pub fn builtin_sig(full_name: &str) -> Option<BSig> {
-    let (name, params, ret) = BUILTINS.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(full_name))?;
+fn build_sig(name: &'static str, params: &str, ret: &str) -> BSig {
     let mut ps = Vec::new();
-    for p in params.split(',').filter(|p| !p.is_empty()) {
+    let mut variadic = false;
+    for p in split_top(params).into_iter().filter(|p| !p.is_empty()) {
+        let (p, rep) = match p.strip_suffix("...") {
+            Some(x) => {
+                variadic = true;
+                (x, true)
+            }
+            None => (p, false),
+        };
         let (p, optional) = match p.strip_suffix('=') {
             Some(x) => (x, true),
-            None => (p, false),
+            None => (p, rep),
         };
         if p == "Num" {
             ps.push(BParam { alts: vec![], optional, num: true });
@@ -189,8 +308,143 @@ pub fn builtin_sig(full_name: &str) -> Option<BSig> {
             ps.push(BParam { alts: p.split('|').map(parse_ty).collect(), optional, num: false });
         }
     }
-    let (ret_ty, ret_num) = if *ret == "=Num" { (Ty::Unknown, true) } else { (parse_ty(ret), false) };
-    Some(BSig { name, params: ps, ret: ret_ty, ret_num })
+    let (ret_ty, ret_num) = if ret == "=Num" { (Ty::Unknown, true) } else { (parse_ty(ret), false) };
+    BSig { name, params: ps, ret: ret_ty, ret_num, variadic }
+}
+
+pub fn builtin_sig(full_name: &str) -> Option<BSig> {
+    let (name, params, ret) = BUILTINS.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(full_name))?;
+    Some(build_sig(name, params, ret))
+}
+
+/// (type, method, params, return)
+pub const NATIVE_METHODS: &[(&str, &str, &str, &str)] = &[
+    ("JsonValue", "Get", "String", "JsonValue"),
+    ("JsonValue", "At", "Integer", "JsonValue"),
+    ("JsonValue", "Has", "String", "Boolean"),
+    ("JsonValue", "Set", "String,Object", "Unit"),
+    ("JsonValue", "Add", "Object", "Unit"),
+    ("JsonValue", "Remove", "Object", "Boolean"),
+    ("JsonValue", "Keys", "", "List<String>"),
+    ("JsonValue", "AsString", "", "String"),
+    ("JsonValue", "AsInteger", "", "Integer"),
+    ("JsonValue", "AsLong", "", "Long"),
+    ("JsonValue", "AsDouble", "", "Double"),
+    ("JsonValue", "AsBoolean", "", "Boolean"),
+    ("JsonValue", "ToPrettyString", "", "String"),
+    ("JsonValue", "ToObject", "", "Object"),
+    ("HttpResponse", "Header", "String", "String?"),
+    ("HttpResponse", "Json", "", "JsonValue"),
+    ("HttpResponse", "WithHeader", "String,String", "HttpResponse"),
+    ("HttpResponse", "WithCookie", "String,String", "HttpResponse"),
+    ("HttpResponse", "WithStatus", "Integer", "HttpResponse"),
+    ("Database", "Execute", "String,Object...", "Integer"),
+    ("Database", "Query", "String,Object...", "DataReader"),
+    ("Database", "Scalar", "String,Object...", "Object"),
+    ("Database", "QueryTable", "String,Object...", "List<Dictionary<String,Object>>"),
+    ("Database", "Begin", "", "Unit"),
+    ("Database", "Commit", "", "Unit"),
+    ("Database", "Rollback", "", "Unit"),
+    ("Database", "Close", "", "Unit"),
+    ("DataReader", "Read", "", "Boolean"),
+    ("DataReader", "GetString", "Integer|String", "String"),
+    ("DataReader", "GetInteger", "Integer|String", "Integer"),
+    ("DataReader", "GetLong", "Integer|String", "Long"),
+    ("DataReader", "GetDouble", "Integer|String", "Double"),
+    ("DataReader", "GetBoolean", "Integer|String", "Boolean"),
+    ("DataReader", "GetObject", "Integer|String", "Object"),
+    ("DataReader", "IsNull", "Integer|String", "Boolean"),
+    ("DataReader", "GetName", "Integer", "String"),
+    ("DataReader", "Close", "", "Unit"),
+    ("TcpClient", "Send", "String", "Unit"),
+    ("TcpClient", "ReceiveLine", "", "String?"),
+    ("TcpClient", "Receive", "Integer", "String"),
+    ("TcpClient", "Close", "", "Unit"),
+    ("TcpServer", "Accept", "", "TcpClient"),
+    ("TcpServer", "Close", "", "Unit"),
+    ("UdpSocket", "SendTo", "String,Integer,String", "Unit"),
+    ("UdpSocket", "Receive", "Integer=", "String?"),
+    ("UdpSocket", "Close", "", "Unit"),
+    ("WebServer", "Get", "String,Func<HttpRequest,Object>", "Unit"),
+    ("WebServer", "Post", "String,Func<HttpRequest,Object>", "Unit"),
+    ("WebServer", "Put", "String,Func<HttpRequest,Object>", "Unit"),
+    ("WebServer", "Delete", "String,Func<HttpRequest,Object>", "Unit"),
+    ("WebServer", "Use", "Func<HttpRequest,Object>", "Unit"),
+    ("WebServer", "StaticFiles", "String,String", "Unit"),
+    ("WebServer", "HandleRequests", "Integer", "Unit"),
+    ("WebServer", "Start", "", "Unit"),
+    ("WebServer", "Stop", "", "Unit"),
+    ("HttpRequest", "Query", "String", "String?"),
+    ("HttpRequest", "Header", "String", "String?"),
+    ("HttpRequest", "Param", "String", "String?"),
+    ("HttpRequest", "Cookie", "String", "String?"),
+    ("HttpRequest", "Json", "", "JsonValue"),
+    ("DateTime", "AddDays", "Double", "DateTime"),
+    ("DateTime", "AddHours", "Double", "DateTime"),
+    ("DateTime", "AddMinutes", "Double", "DateTime"),
+    ("DateTime", "AddSeconds", "Double", "DateTime"),
+    ("DateTime", "AddMilliseconds", "Double", "DateTime"),
+    ("DateTime", "AddMonths", "Integer", "DateTime"),
+    ("DateTime", "AddYears", "Integer", "DateTime"),
+    ("DateTime", "ToString", "String=", "String"),
+    ("DateTime", "ToUniversalTime", "", "DateTime"),
+    ("DateTime", "ToLocalTime", "", "DateTime"),
+    ("DateTime", "ToUnixSeconds", "", "Long"),
+    ("TimeSpan", "ToString", "", "String"),
+    ("TimeSpan", "Negate", "", "TimeSpan"),
+    ("TimeSpan", "Abs", "", "TimeSpan"),
+];
+
+pub const NATIVE_PROPS: &[(&str, &str, &str)] = &[
+    ("JsonValue", "Count", "Integer"),
+    ("JsonValue", "IsNull", "Boolean"),
+    ("JsonValue", "IsObject", "Boolean"),
+    ("JsonValue", "IsArray", "Boolean"),
+    ("JsonValue", "Kind", "String"),
+    ("HttpResponse", "StatusCode", "Integer"),
+    ("HttpResponse", "Text", "String"),
+    ("HttpResponse", "Ok", "Boolean"),
+    ("Database", "LastInsertId", "Long"),
+    ("DataReader", "FieldCount", "Integer"),
+    ("DataReader", "RowCount", "Integer"),
+    ("TcpClient", "Connected", "Boolean"),
+    ("TcpServer", "Port", "Integer"),
+    ("UdpSocket", "Port", "Integer"),
+    ("WebServer", "Port", "Integer"),
+    ("HttpRequest", "Method", "String"),
+    ("HttpRequest", "Path", "String"),
+    ("HttpRequest", "Body", "String"),
+    ("HttpRequest", "Session", "Dictionary<String,Object>"),
+    ("DateTime", "Year", "Integer"),
+    ("DateTime", "Month", "Integer"),
+    ("DateTime", "Day", "Integer"),
+    ("DateTime", "Hour", "Integer"),
+    ("DateTime", "Minute", "Integer"),
+    ("DateTime", "Second", "Integer"),
+    ("DateTime", "Millisecond", "Integer"),
+    ("DateTime", "DayOfWeek", "Integer"),
+    ("DateTime", "DayOfYear", "Integer"),
+    ("DateTime", "Date", "DateTime"),
+    ("DateTime", "TimeOfDay", "TimeSpan"),
+    ("TimeSpan", "TotalDays", "Double"),
+    ("TimeSpan", "TotalHours", "Double"),
+    ("TimeSpan", "TotalMinutes", "Double"),
+    ("TimeSpan", "TotalSeconds", "Double"),
+    ("TimeSpan", "TotalMilliseconds", "Double"),
+    ("TimeSpan", "Days", "Integer"),
+    ("TimeSpan", "Hours", "Integer"),
+    ("TimeSpan", "Minutes", "Integer"),
+    ("TimeSpan", "Seconds", "Integer"),
+    ("TimeSpan", "Milliseconds", "Integer"),
+];
+
+pub fn native_method_sig(ty: &str, name: &str) -> Option<BSig> {
+    let (_, n, params, ret) = NATIVE_METHODS.iter().find(|(t, n, _, _)| *t == ty && n.eq_ignore_ascii_case(name))?;
+    Some(build_sig(n, params, ret))
+}
+
+pub fn native_prop_ty(ty: &str, name: &str) -> Option<Ty> {
+    NATIVE_PROPS.iter().find(|(t, n, _)| *t == ty && n.eq_ignore_ascii_case(name)).map(|(_, _, r)| parse_ty(r))
 }
 
 pub fn static_prop(full_name: &str) -> Option<(&'static str, Ty)> {
@@ -334,5 +588,18 @@ pub fn prop_sig(recv: &Ty, name: &str) -> Option<Ty> {
         (Pair(k, _), "key") => Some((**k).clone()),
         (Pair(_, v), "value") => Some((**v).clone()),
         _ => None,
+    }
+}
+
+/// Display spelling of an implemented namespace, e.g. "nvb.web" -> "NVB.Web".
+pub fn ns_display(ns: &str) -> &'static str {
+    match ns {
+        "nvb.io" => "NVB.IO",
+        "nvb.system" => "NVB.System",
+        "nvb.json" => "NVB.JSON",
+        "nvb.net" => "NVB.Net",
+        "nvb.data" => "NVB.Data",
+        "nvb.web" => "NVB.Web",
+        _ => "NVB.Testing",
     }
 }

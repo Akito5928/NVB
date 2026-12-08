@@ -4,7 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 mod classes;
 mod generics;
+mod natives;
 use classes::*;
+use natives::*;
 
 #[derive(Clone)]
 struct VarInfo {
@@ -250,6 +252,17 @@ impl Checker {
                 let inner = self.resolve_type(&t.args[0]);
                 if name == "array" { Ty::Array(Box::new(inner)) } else { Ty::List(Box::new(inner)) }
             }
+            "datetime" => Ty::DateTime,
+            "timespan" => Ty::TimeSpan,
+            n if canonical_native(n).is_some() => {
+                let c = canonical_native(n).unwrap();
+                let ok = native_type_imports(c).iter().any(|i| self.imports.contains(*i)) || self.imports.contains("nvb");
+                if !ok {
+                    let need = ns_display(native_type_imports(c)[0]);
+                    self.err_hint("NVB2004", t.span, format!("type '{}' requires 'Imports {}'", c, need), format!("add 'Imports {}' at the top of the file", need));
+                }
+                Ty::Native(c.to_string())
+            }
             "func" | "action" => {
                 let mut tys = Vec::new();
                 for a in &t.args {
@@ -293,7 +306,7 @@ impl Checker {
                 }
                 Ty::Dict(Box::new(k), Box::new(v))
             }
-            "decimal" | "datetime" | "timespan" | "task" => {
+            "decimal" | "task" => {
                 self.err_hint(
                     "NVB2091",
                     t.span,
@@ -1178,6 +1191,10 @@ impl Checker {
                 let proper = match ns {
                     "nvb.io" => "NVB.IO",
                     "nvb.system" => "NVB.System",
+                    "nvb.json" => "NVB.JSON",
+                    "nvb.net" => "NVB.Net",
+                    "nvb.data" => "NVB.Data",
+                    "nvb.web" => "NVB.Web",
                     _ => "NVB.Testing",
                 };
                 self.err_hint("NVB2004", span, format!("'{}' requires 'Imports {}'", class, proper), format!("add 'Imports {}' at the top of the file", proper));
@@ -1614,7 +1631,9 @@ impl Checker {
         } else {
             match op {
                 UnOp::Neg | UnOp::Plus => {
-                    if it.is_numeric() {
+                    if it == Ty::TimeSpan {
+                        Ty::TimeSpan
+                    } else if it.is_numeric() {
                         let r = promote(&it, &it);
                         self.convert_to(&mut inner, &r);
                         r
@@ -1727,6 +1746,9 @@ impl Checker {
                 if op == BinOp::Add && lt == Ty::String && rt == Ty::String {
                     return Ty::String;
                 }
+                if let Some(t) = self.temporal_op(op, &lt, &rt) {
+                    return t;
+                }
                 if !lt.is_numeric() || !rt.is_numeric() {
                     return bad(self);
                 }
@@ -1764,7 +1786,7 @@ impl Checker {
                 Ty::Boolean
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let ok = (lt.is_numeric() && rt.is_numeric()) || (lt == rt && matches!(lt, Ty::String | Ty::Char | Ty::Enum(_)));
+                let ok = (lt.is_numeric() && rt.is_numeric()) || (lt == rt && matches!(lt, Ty::String | Ty::Char | Ty::Enum(_) | Ty::DateTime | Ty::TimeSpan));
                 if !ok {
                     return bad(self);
                 }
@@ -2017,6 +2039,10 @@ impl Checker {
             let cn = cn.clone();
             return self.instance_member(e, obj, &cn, &name, nullc, lift, None, span);
         }
+        if let Some(tn) = native_type_name(&recv) {
+            let lift = nullc && ot.is_nullable();
+            return self.native_member(e, obj, &tn, &name, nullc, lift, None, span);
+        }
         let wrap = |t: Ty| if nullc && ot.is_nullable() { Ty::Nullable(Box::new(t)) } else { t };
         if let Some(t) = prop_sig(&recv, &lname) {
             let ty = wrap(t);
@@ -2249,55 +2275,7 @@ impl Checker {
 
     fn finish_builtin_call(&mut self, e: &mut Expr, full: &str, args: Vec<Arg>, span: Span) -> Ty {
         let sig = builtin_sig(full).unwrap();
-        let max = sig.params.len();
-        let min = sig.params.iter().filter(|p| !p.optional).count();
-        let mut out: Vec<Expr> = Vec::new();
-        let mut ok = true;
-        if args.len() > max || args.len() < min {
-            let expect = if min == max { format!("{}", max) } else { format!("{} to {}", min, max) };
-            self.err("NVB2050", span, format!("'{}' takes {} argument(s), but {} were given", sig.name, expect, args.len()));
-            ok = false;
-        }
-        let mut num_ty: Option<Ty> = None;
-        for (i, a) in args.into_iter().enumerate() {
-            let mut v = a.value;
-            if a.name.is_some() {
-                self.err("NVB2052", v.span, "named arguments are only supported for user-defined functions");
-            }
-            let p = sig.params.get(i);
-            let hint = p.and_then(|p| p.alts.first().cloned());
-            self.check_expr(&mut v, hint.as_ref());
-            match p {
-                Some(p) if p.num => {
-                    if !v.ty.is_numeric() && !matches!(v.ty, Ty::Unknown) {
-                        self.err("NVB2020", v.span, format!("'{}' needs a numeric argument, found '{}'", sig.name, v.ty));
-                        ok = false;
-                    } else {
-                        num_ty = Some(match &num_ty {
-                            Some(t) => promote(t, &v.ty),
-                            None => promote(&v.ty, &v.ty),
-                        });
-                    }
-                }
-                Some(p) => {
-                    if let Some(alt) = p.alts.iter().find(|t| self.is_assignable(&v.ty, t)).cloned() {
-                        if !matches!(alt, Ty::Object) {
-                            self.coerce(&mut v, &alt);
-                        } else if matches!(v.ty, Ty::Unit) {
-                            self.err("NVB2032", v.span, "this expression does not return a value");
-                        }
-                    } else if !matches!(v.ty, Ty::Unknown) {
-                        let first = p.alts[0].clone();
-                        self.coerce(&mut v, &first);
-                        ok = false;
-                    }
-                }
-                None => {}
-            }
-            out.push(v);
-        }
-        let ret = if sig.ret_num { num_ty.unwrap_or(Ty::Integer) } else { sig.ret.clone() };
-        let ret = if ok { ret } else if sig.ret_num { Ty::Unknown } else { sig.ret.clone() };
+        let (out, ret) = self.check_builtin_args(&sig, args, span);
         e.kind = ExprKind::BuiltinCall(sig.name.to_string(), out);
         e.ty = ret.clone();
         ret
@@ -2330,6 +2308,10 @@ impl Checker {
             let lift = nullc && ot.is_nullable();
             let cn = cn.clone();
             return self.instance_member(e, obj, &cn, name, nullc, lift, Some(args), span);
+        }
+        if let Some(tn) = native_type_name(&recv) {
+            let lift = nullc && ot.is_nullable();
+            return self.native_member(e, obj, &tn, name, nullc, lift, Some(args), span);
         }
         let wrap = |t: Ty| if nullc && ot.is_nullable() { Ty::Nullable(Box::new(t)) } else { t };
         match method_sig(&recv, &lname) {

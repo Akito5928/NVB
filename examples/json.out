@@ -1,0 +1,21 @@
+Alice 31
+Kobe
+2 b
+True True False
+{"name":"Alice","age":31,"tags":["a","b","c"],"address":{"city":"Kobe"},"active":true,"none":null}
+{"id":1,"ratio":0.5,"label":"x\"y","items":[1,"two",null]}
+{
+  "id": 1,
+  "ratio": 0.5,
+  "label": "x\"y",
+  "items": [
+    1,
+    "two",
+    null
+  ]
+}
+{"n":5,"list":[1,2,3]}
+{a: [1, 2, {b: c}]}
+5
+bad json: invalid JSON: unexpected character at line 1, column 7
+no key

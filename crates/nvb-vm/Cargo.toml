@@ -7,3 +7,7 @@ license.workspace = true
 [dependencies]
 nvb-compiler = { path = "../nvb-compiler" }
 nvb-syntax = { path = "../nvb-syntax" }
+rustls = { version = "0.22", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "0.26"
+rusqlite = { version = "0.31", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

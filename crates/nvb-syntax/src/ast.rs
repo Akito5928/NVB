@@ -36,6 +36,10 @@ pub enum Ty {
     Func(Vec<Ty>, Box<Ty>),
     /// A type parameter inside a generic declaration.
     Param(String),
+    DateTime,
+    TimeSpan,
+    /// A runtime-library object type (JsonValue, HttpResponse, Database, ...).
+    Native(String),
 }
 
 impl Ty {
@@ -93,6 +97,9 @@ impl fmt::Display for Ty {
             Ty::Class(n) => write!(f, "{}", n),
             Ty::Enum(n) => write!(f, "{}", n),
             Ty::Param(n) => write!(f, "{}", n),
+            Ty::DateTime => write!(f, "DateTime"),
+            Ty::TimeSpan => write!(f, "TimeSpan"),
+            Ty::Native(n) => write!(f, "{}", n),
             Ty::Func(ps, r) => {
                 let list: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
                 if matches!(**r, Ty::Unit) {
