@@ -1195,6 +1195,7 @@ impl Checker {
                     "nvb.net" => "NVB.Net",
                     "nvb.data" => "NVB.Data",
                     "nvb.web" => "NVB.Web",
+                    "nvb.security" => "NVB.Security",
                     _ => "NVB.Testing",
                 };
                 self.err_hint("NVB2004", span, format!("'{}' requires 'Imports {}'", class, proper), format!("add 'Imports {}' at the top of the file", proper));

@@ -10,11 +10,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 license = "MIT"
-authors = []
-description = "Next VisualBasic (NVB): Free VBA. Beyond Office."
 
 [profile.release]
 opt-level = 3

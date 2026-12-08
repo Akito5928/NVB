@@ -20,10 +20,10 @@ pub const KNOWN_EXCEPTIONS: &[&str] = &[
 ];
 
 /// Namespaces named by the specification that have no implementation yet.
-pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &["nvb.gui", "nvb.graphics", "nvb.threading", "nvb.security"];
+pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &["nvb.gui", "nvb.graphics", "nvb.threading"];
 
 pub const IMPLEMENTED_NAMESPACES: &[&str] =
-    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing", "nvb.json", "nvb.net", "nvb.data", "nvb.web"];
+    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing", "nvb.json", "nvb.net", "nvb.data", "nvb.web", "nvb.security"];
 
 /// (full name, params, return). Params: comma separated, `=` suffix marks optional,
 /// `|` separates alternatives, `Num` is any numeric type. Return `=Num` is the promoted numeric type.
@@ -90,6 +90,7 @@ pub const BUILTINS: &[(&str, &str, &str)] = &[
     ("Path.GetFileName", "String", "String"),
     ("Path.GetExtension", "String", "String"),
     ("Path.GetDirectoryName", "String", "String"),
+    ("Path.GetTempPath", "", "String"),
     // NVB.System
     ("Environment.GetVariable", "String", "String?"),
     // Console
@@ -140,6 +141,16 @@ pub const BUILTINS: &[(&str, &str, &str)] = &[
     ("Web.Html", "String", "HttpResponse"),
     ("Web.Redirect", "String", "HttpResponse"),
     ("Web.Status", "Integer,String", "HttpResponse"),
+    // NVB.Security
+    ("Hash.Sha256", "String", "String"),
+    ("Hash.Sha1", "String", "String"),
+    ("Hash.HmacSha256", "String,String", "String"),
+    ("Crypto.RandomInt", "Integer,Integer", "Integer"),
+    ("Crypto.RandomHex", "Integer", "String"),
+    ("Crypto.NewGuid", "", "String"),
+    ("Crypto.Base64Encode", "String", "String"),
+    ("Crypto.Base64Decode", "String", "String"),
+    ("Crypto.ConstantTimeEquals", "String,String", "Boolean"),
     // NVB.Testing
     ("Assert.True", "Boolean,String=", "Unit"),
     ("Assert.False", "Boolean,String=", "Unit"),
@@ -170,7 +181,7 @@ pub const STATIC_PROPS: &[(&str, &str)] = &[
 
 pub const CLASSES: &[&str] = &[
     "Math", "String", "Integer", "Long", "Double", "Boolean", "File", "Directory", "Path", "Environment",
-    "Console", "Assert", "DateTime", "TimeSpan", "Json", "Http", "Dns", "Tcp", "Udp", "Db", "Web", "WebServer",
+    "Console", "Assert", "DateTime", "TimeSpan", "Json", "Http", "Dns", "Tcp", "Udp", "Db", "Web", "WebServer", "Hash", "Crypto",
 ];
 
 /// Import required to use a class (lowercase namespace), if any.
@@ -182,6 +193,7 @@ pub fn class_import(class: &str) -> Option<&'static str> {
         "Json" => Some("nvb.json"),
         "Http" | "Dns" | "Tcp" | "Udp" => Some("nvb.net"),
         "Db" => Some("nvb.data"),
+        "Hash" | "Crypto" => Some("nvb.security"),
         "Web" | "WebServer" => Some("nvb.web"),
         _ => None,
     }
@@ -600,6 +612,7 @@ pub fn ns_display(ns: &str) -> &'static str {
         "nvb.net" => "NVB.Net",
         "nvb.data" => "NVB.Data",
         "nvb.web" => "NVB.Web",
+        "nvb.security" => "NVB.Security",
         _ => "NVB.Testing",
     }
 }

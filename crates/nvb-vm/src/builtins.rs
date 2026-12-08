@@ -441,6 +441,9 @@ pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Va
     if name.starts_with("Http.") || name.starts_with("Dns.") || name.starts_with("Tcp.") || name.starts_with("Udp.") {
         return crate::net::call_static(name, &a);
     }
+    if name.starts_with("Hash.") || name.starts_with("Crypto.") {
+        return crate::security::call_static(name, &a);
+    }
     if name == "Db.Open" {
         return crate::data::open(&a[0].display());
     }
@@ -657,6 +660,7 @@ pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Va
         "Path.Combine" => Value::str(std::path::Path::new(&s(0)?).join(s(1)?).to_string_lossy().to_string()),
         "Path.GetFileName" => Value::str(std::path::Path::new(&s(0)?).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
         "Path.GetExtension" => Value::str(std::path::Path::new(&s(0)?).extension().map(|f| format!(".{}", f.to_string_lossy())).unwrap_or_default()),
+        "Path.GetTempPath" => Value::str(std::env::temp_dir().to_string_lossy().to_string()),
         "Path.GetDirectoryName" => Value::str(std::path::Path::new(&s(0)?).parent().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()),
         // ---- System
         "Environment.NewLine" => Value::str("\n"),

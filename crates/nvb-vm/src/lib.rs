@@ -4,6 +4,7 @@ mod data;
 mod datetime;
 mod json;
 mod net;
+mod security;
 mod value;
 mod vm;
 mod web;

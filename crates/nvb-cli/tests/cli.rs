@@ -327,7 +327,7 @@ fn web_server_routes_json_sessions_and_static_files() {
     );
     let f = dir.join("srv.nvb");
     std::fs::write(&f, src).unwrap();
-    let mut child = Command::new(bin()).arg("run").arg(&f).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let child = Command::new(bin()).arg("run").arg(&f).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
     let r = http(port, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     assert!(r.starts_with("HTTP/1.1 200"), "{}", r);
     assert!(r.ends_with("Hello from NVB"), "{}", r);
@@ -417,4 +417,20 @@ fn library_imports_are_required() {
         assert!(!ok);
         assert!(err.contains(needle), "{}: {}", name, err);
     }
+}
+
+#[test]
+fn examples_are_portable_and_security_functions_work() {
+    // examples must not hard-code POSIX paths (they run on Windows in CI)
+    for entry in std::fs::read_dir(repo_root().join("examples")).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().map_or(false, |e| e == "nvb") {
+            let t = std::fs::read_to_string(&p).unwrap();
+            assert!(!t.contains("\"/tmp"), "{} uses a hard-coded /tmp path", p.display());
+        }
+    }
+    let src = "Imports NVB.Security\nPrint Hash.Sha256(\"abc\")\nPrint Hash.Sha1(\"abc\")\nPrint Hash.HmacSha256(\"key\", \"The quick brown fox jumps over the lazy dog\")\nPrint Crypto.Base64Encode(\"Many hands\"), Crypto.Base64Decode(\"TWFueSBoYW5kcw==\")\nPrint Crypto.ConstantTimeEquals(\"a\", \"a\"), Crypto.ConstantTimeEquals(\"a\", \"b\")\nPrint Len(Crypto.RandomHex(16)), Len(Crypto.NewGuid())\nDim r = Crypto.RandomInt(5, 7)\nPrint r >= 5 And r <= 7\n";
+    let (out, err, ok) = run_src("security", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\na9993e364706816aba3e25717850c26c9cd0d89d\nf7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\nTWFueSBoYW5kcw== Many hands\nTrue False\n32 36\nTrue\n");
 }

@@ -32,9 +32,10 @@ Print Json.Serialize(d)
 Dim back = Json.Deserialize("{""a"": [1, 2, {""b"": ""c""}]}")
 Print back
 
-File.WriteAllText("/tmp/nvb_json_test.json", Json.Serialize(d))
-Print Json.ParseFile("/tmp/nvb_json_test.json").Get("n").AsInteger()
-File.Delete("/tmp/nvb_json_test.json")
+Dim tmpFile = Path.Combine(Path.GetTempPath(), "nvb_json_test.json")
+File.WriteAllText(tmpFile, Json.Serialize(d))
+Print Json.ParseFile(tmpFile).Get("n").AsInteger()
+File.Delete(tmpFile)
 
 Try
     Json.Parse("{""a"": }")

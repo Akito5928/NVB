@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "nvb-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nvb-compiler",
  "nvb-formatter",
@@ -239,32 +239,29 @@ dependencies = [
 
 [[package]]
 name = "nvb-compiler"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nvb-syntax",
 ]
 
 [[package]]
 name = "nvb-formatter"
-version = "0.5.0"
-dependencies = [
- "nvb-syntax",
-]
+version = "0.5.1"
 
 [[package]]
 name = "nvb-semantic"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "nvb-syntax",
 ]
 
 [[package]]
 name = "nvb-syntax"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "nvb-vm"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "chrono",
  "nvb-compiler",
