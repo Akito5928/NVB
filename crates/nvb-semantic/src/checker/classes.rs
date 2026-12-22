@@ -173,6 +173,7 @@ impl Checker {
     pub(super) fn is_assignable(&self, from: &Ty, to: &Ty) -> bool {
         match (from, to) {
             (Ty::Class(a), Ty::Class(b)) => a == b || self.class_conforms(a, b),
+            (Ty::Native(a), Ty::Native(b)) if b == "Widget" => is_widget(a),
             (Ty::Nullable(a), Ty::Nullable(b)) => self.is_assignable(a, b),
             (f, Ty::Nullable(b)) if !matches!(f, Ty::Null | Ty::Nullable(_)) => self.is_assignable(f, b),
             _ => assignable(from, to),
@@ -266,6 +267,10 @@ impl Checker {
                         );
                     }
                     MemberKind::Method(f) => {
+                        if f.is_async {
+                            self.err_hint("NVB2090", f.span, format!("Async method '{}' is not implemented yet", f.name), "declare the Async Function at module level");
+                            continue;
+                        }
                         if !f.type_params.is_empty() {
                             self.err_hint("NVB2090", f.span, format!("generic method '{}' is not implemented yet", f.name), "declare a generic Function at module level instead, or make the class generic");
                             continue;

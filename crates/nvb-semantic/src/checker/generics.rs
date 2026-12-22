@@ -140,7 +140,7 @@ fn subst_expr(e: &mut Expr, m: &TMap) {
                 }
             }
         }
-        ExprKind::Unary(_, a) | ExprKind::Member(a, _, _) => subst_expr(a, m),
+        ExprKind::Unary(_, a) | ExprKind::Member(a, _, _) | ExprKind::Await(a) => subst_expr(a, m),
         ExprKind::TypeOf(a, t) | ExprKind::Cast(a, t, _) => {
             subst_expr(a, m);
             st(t, m);

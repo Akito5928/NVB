@@ -386,6 +386,13 @@ pub fn call_method(name: &str, recv: Value, args: Vec<Value>) -> Result<Value, R
 }
 
 pub fn new_obj(name: &str, args: Vec<Value>) -> Result<Value, RtErr> {
+    if let Some(kind) = name.strip_prefix("native:") {
+        return match kind {
+            "Bitmap" => crate::graphics::create(args[0].as_i64().unwrap_or(0), args[1].as_i64().unwrap_or(0)),
+            "Thread" | "Mutex" | "AtomicInteger" => crate::threading::construct(kind, &args),
+            _ => crate::gui::new_widget(kind, &args),
+        };
+    }
     if let Some(kind) = name.strip_prefix("exception:") {
         let kind = canonical_exc(kind);
         let msg = match args.first() {
@@ -440,6 +447,17 @@ pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Va
     }
     if name.starts_with("Http.") || name.starts_with("Dns.") || name.starts_with("Tcp.") || name.starts_with("Udp.") {
         return crate::net::call_static(name, &a);
+    }
+    if name.starts_with("Color.") || name.starts_with("Bitmap.") {
+        return crate::graphics::call_static(name, &a);
+    }
+    if name == "Thread.Sleep" {
+        std::thread::sleep(std::time::Duration::from_millis(a[0].as_i64().unwrap_or(0).max(0) as u64));
+        return Ok(Value::Nothing);
+    }
+    if name == "MessageBox.Show" {
+        crate::gui::push_message(a.get(1).map(|t| t.display()).unwrap_or_default(), a[0].display());
+        return Ok(Value::Nothing);
     }
     if name.starts_with("Hash.") || name.starts_with("Crypto.") {
         return crate::security::call_static(name, &a);

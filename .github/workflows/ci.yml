@@ -34,3 +34,31 @@ jobs:
             target/release/nvb
             target/release/nvb.exe
           if-no-files-found: ignore
+
+  # The GUI-enabled build (egui window backend). It is a separate crate, so a problem here never
+  # affects the regular build above; it may fail without failing the whole run.
+  gui-build:
+    name: gui (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libx11-dev libwayland-dev libxcb1-dev
+      - name: Build GUI-enabled nvb
+        working-directory: gui/nvb-gui
+        run: cargo build --release
+      - name: Upload GUI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: nvb-gui-${{ matrix.os }}
+          path: |
+            gui/nvb-gui/target/release/nvb
+            gui/nvb-gui/target/release/nvb.exe
+          if-no-files-found: ignore

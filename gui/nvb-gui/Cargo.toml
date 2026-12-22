@@ -1,0 +1,24 @@
+# The GUI-enabled build of `nvb`. It is kept outside the main workspace so that the
+# windowing dependencies can never break the regular build. Build it with:
+#   cd gui/nvb-gui && cargo build --release
+[package]
+name = "nvb-gui"
+version = "0.6.0"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "nvb"
+path = "src/main.rs"
+
+[dependencies]
+nvb-cli = { path = "../../crates/nvb-cli" }
+nvb-vm = { path = "../../crates/nvb-vm" }
+eframe = { version = "0.27", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

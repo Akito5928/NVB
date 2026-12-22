@@ -20,10 +20,10 @@ pub const KNOWN_EXCEPTIONS: &[&str] = &[
 ];
 
 /// Namespaces named by the specification that have no implementation yet.
-pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &["nvb.gui", "nvb.graphics", "nvb.threading"];
+pub const UNIMPLEMENTED_NAMESPACES: &[&str] = &[];
 
 pub const IMPLEMENTED_NAMESPACES: &[&str] =
-    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing", "nvb.json", "nvb.net", "nvb.data", "nvb.web", "nvb.security"];
+    &["nvb", "nvb.core", "nvb.io", "nvb.collections", "nvb.system", "nvb.testing", "nvb.json", "nvb.net", "nvb.data", "nvb.web", "nvb.security", "nvb.gui", "nvb.graphics", "nvb.threading"];
 
 /// (full name, params, return). Params: comma separated, `=` suffix marks optional,
 /// `|` separates alternatives, `Num` is any numeric type. Return `=Num` is the promoted numeric type.
@@ -141,6 +141,20 @@ pub const BUILTINS: &[(&str, &str, &str)] = &[
     ("Web.Html", "String", "HttpResponse"),
     ("Web.Redirect", "String", "HttpResponse"),
     ("Web.Status", "Integer,String", "HttpResponse"),
+    // NVB.Graphics / GUI / Threading / async
+    ("Color.Rgb", "Integer,Integer,Integer", "Integer"),
+    ("Color.Argb", "Integer,Integer,Integer,Integer", "Integer"),
+    ("Bitmap.Create", "Integer,Integer", "Bitmap"),
+    ("Bitmap.Load", "String", "Bitmap"),
+    ("Application.Run", "Window", "Unit"),
+    ("MessageBox.Show", "String,String=", "Unit"),
+    ("Thread.Sleep", "Integer", "Unit"),
+    ("Task.Delay", "Integer", "Task"),
+    ("Task.Run", "Func<Object>", "Task<Object>"),
+    ("Http.GetStringAsync", "String", "Task<String>"),
+    ("Http.GetAsync", "String", "Task<HttpResponse>"),
+    ("File.ReadAllTextAsync", "String", "Task<String>"),
+    ("File.WriteAllTextAsync", "String,String", "Task"),
     // NVB.Security
     ("Hash.Sha256", "String", "String"),
     ("Hash.Sha1", "String", "String"),
@@ -173,6 +187,17 @@ pub const STATIC_PROPS: &[(&str, &str)] = &[
     ("Environment.NewLine", "String"),
     ("Environment.OSName", "String"),
     ("Environment.CurrentDirectory", "String"),
+    ("Color.Red", "Integer"),
+    ("Color.Green", "Integer"),
+    ("Color.Blue", "Integer"),
+    ("Color.Black", "Integer"),
+    ("Color.White", "Integer"),
+    ("Color.Yellow", "Integer"),
+    ("Color.Cyan", "Integer"),
+    ("Color.Magenta", "Integer"),
+    ("Color.Gray", "Integer"),
+    ("Color.Orange", "Integer"),
+    ("Color.Transparent", "Integer"),
     ("DateTime.Now", "DateTime"),
     ("DateTime.UtcNow", "DateTime"),
     ("DateTime.Today", "DateTime"),
@@ -181,7 +206,7 @@ pub const STATIC_PROPS: &[(&str, &str)] = &[
 
 pub const CLASSES: &[&str] = &[
     "Math", "String", "Integer", "Long", "Double", "Boolean", "File", "Directory", "Path", "Environment",
-    "Console", "Assert", "DateTime", "TimeSpan", "Json", "Http", "Dns", "Tcp", "Udp", "Db", "Web", "WebServer", "Hash", "Crypto",
+    "Console", "Assert", "DateTime", "TimeSpan", "Json", "Http", "Dns", "Tcp", "Udp", "Db", "Web", "WebServer", "Hash", "Crypto", "Color", "Bitmap", "Application", "MessageBox", "Task", "Thread",
 ];
 
 /// Import required to use a class (lowercase namespace), if any.
@@ -194,6 +219,9 @@ pub fn class_import(class: &str) -> Option<&'static str> {
         "Http" | "Dns" | "Tcp" | "Udp" => Some("nvb.net"),
         "Db" => Some("nvb.data"),
         "Hash" | "Crypto" => Some("nvb.security"),
+        "Color" | "Bitmap" => Some("nvb.graphics"),
+        "Application" | "MessageBox" => Some("nvb.gui"),
+        "Thread" => Some("nvb.threading"),
         "Web" | "WebServer" => Some("nvb.web"),
         _ => None,
     }
@@ -205,7 +233,17 @@ pub fn canonical_class(name: &str) -> Option<&'static str> {
 
 pub const NATIVE_TYPES: &[&str] = &[
     "JsonValue", "HttpResponse", "HttpRequest", "Database", "DataReader", "TcpClient", "TcpServer", "UdpSocket", "WebServer",
+    "Bitmap", "Thread", "Mutex", "AtomicInteger", "Widget", "Window", "Button", "Label", "TextBox", "TextArea", "CheckBox", "RadioButton",
+    "ComboBox", "ListView", "ProgressBar", "Slider", "Panel", "Canvas", "Menu",
 ];
+
+pub const WIDGET_TYPES: &[&str] = &[
+    "Window", "Button", "Label", "TextBox", "TextArea", "CheckBox", "RadioButton", "ComboBox", "ListView", "ProgressBar", "Slider", "Panel", "Canvas", "Menu",
+];
+
+pub fn is_widget(name: &str) -> bool {
+    name == "Widget" || WIDGET_TYPES.contains(&name)
+}
 
 /// Import that makes a native type name usable (any one of them).
 pub fn native_type_imports(name: &str) -> &'static [&'static str] {
@@ -214,6 +252,9 @@ pub fn native_type_imports(name: &str) -> &'static [&'static str] {
         "HttpResponse" => &["nvb.net", "nvb.web"],
         "HttpRequest" | "WebServer" => &["nvb.web"],
         "Database" | "DataReader" => &["nvb.data"],
+        "Bitmap" => &["nvb.graphics"],
+        "Thread" | "Mutex" | "AtomicInteger" => &["nvb.threading"],
+        n if is_widget(n) => &["nvb.gui"],
         _ => &["nvb.net"],
     }
 }
@@ -249,6 +290,7 @@ pub fn parse_ty(s: &str) -> Ty {
         let name = &s[..open];
         let args: Vec<Ty> = split_top(&s[open + 1..s.len() - 1]).into_iter().map(parse_ty).collect();
         return match name {
+            "Task" => Ty::Task(Box::new(args[0].clone())),
             "Array" => Ty::Array(Box::new(args[0].clone())),
             "List" => Ty::List(Box::new(args[0].clone())),
             "Dictionary" => Ty::Dict(Box::new(args[0].clone()), Box::new(args[1].clone())),
@@ -275,6 +317,8 @@ pub fn parse_ty(s: &str) -> Ty {
         "Single" => Ty::Single,
         "DateTime" => Ty::DateTime,
         "TimeSpan" => Ty::TimeSpan,
+        "Task" => Ty::Task(Box::new(Ty::Unit)),
+        "Action" => Ty::Func(vec![], Box::new(Ty::Unit)),
         n => match canonical_native(n) {
             Some(c) => Ty::Native(c.to_string()),
             None => panic!("bad builtin type {}", n),
@@ -331,6 +375,47 @@ pub fn builtin_sig(full_name: &str) -> Option<BSig> {
 
 /// (type, method, params, return)
 pub const NATIVE_METHODS: &[(&str, &str, &str, &str)] = &[
+    ("Bitmap", "SetPixel", "Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "GetPixel", "Integer,Integer", "Integer"),
+    ("Bitmap", "Clear", "Integer", "Unit"),
+    ("Bitmap", "DrawLine", "Integer,Integer,Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "DrawRect", "Integer,Integer,Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "FillRect", "Integer,Integer,Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "DrawEllipse", "Integer,Integer,Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "FillEllipse", "Integer,Integer,Integer,Integer,Integer", "Unit"),
+    ("Bitmap", "DrawText", "String,Integer,Integer,Integer,Integer=", "Unit"),
+    ("Bitmap", "DrawImage", "Bitmap,Integer,Integer", "Unit"),
+    ("Bitmap", "Invert", "", "Unit"),
+    ("Bitmap", "Grayscale", "", "Unit"),
+    ("Bitmap", "Resize", "Integer,Integer", "Bitmap"),
+    ("Bitmap", "Crop", "Integer,Integer,Integer,Integer", "Bitmap"),
+    ("Bitmap", "Clone", "", "Bitmap"),
+    ("Bitmap", "Save", "String", "Unit"),
+    ("Widget", "Add", "Widget", "Unit"),
+    ("Widget", "AddMenu", "Menu", "Unit"),
+    ("Widget", "AddAction", "String,Action", "Unit"),
+    ("Widget", "Find", "String", "Widget?"),
+    ("Widget", "AddItem", "String", "Unit"),
+    ("Widget", "ClearItems", "", "Unit"),
+    ("Widget", "SetBitmap", "Bitmap", "Unit"),
+    ("Widget", "Click", "", "Unit"),
+    ("Widget", "Select", "Integer", "Unit"),
+    ("Widget", "Type", "String", "Unit"),
+    ("Widget", "Move", "Double", "Unit"),
+    ("Widget", "Close", "", "Unit"),
+    ("Widget", "Refresh", "", "Unit"),
+    ("Widget", "Dump", "", "String"),
+    ("Thread", "Start", "", "Unit"),
+    ("Thread", "Join", "", "Unit"),
+    ("Mutex", "Lock", "", "Unit"),
+    ("Mutex", "Unlock", "", "Unit"),
+    ("Mutex", "TryLock", "", "Boolean"),
+    ("AtomicInteger", "Get", "", "Integer"),
+    ("AtomicInteger", "Set", "Integer", "Unit"),
+    ("AtomicInteger", "Add", "Integer", "Integer"),
+    ("AtomicInteger", "Increment", "", "Integer"),
+    ("AtomicInteger", "Decrement", "", "Integer"),
+    ("AtomicInteger", "CompareExchange", "Integer,Integer", "Integer"),
     ("JsonValue", "Get", "String", "JsonValue"),
     ("JsonValue", "At", "Integer", "JsonValue"),
     ("JsonValue", "Has", "String", "Boolean"),
@@ -407,7 +492,65 @@ pub const NATIVE_METHODS: &[(&str, &str, &str, &str)] = &[
     ("TimeSpan", "Abs", "", "TimeSpan"),
 ];
 
+pub const NATIVE_CTORS: &[(&str, &str)] = &[
+    ("Bitmap", "Integer,Integer"),
+    ("Thread", "Action"),
+    ("Mutex", ""),
+    ("AtomicInteger", "Integer="),
+    ("Window", "String="),
+    ("Button", "String="),
+    ("Label", "String="),
+    ("TextBox", "String="),
+    ("TextArea", "String="),
+    ("CheckBox", "String="),
+    ("RadioButton", "String="),
+    ("ComboBox", ""),
+    ("ListView", ""),
+    ("ProgressBar", ""),
+    ("Slider", "Double=,Double="),
+    ("Panel", ""),
+    ("Canvas", "Integer=,Integer="),
+    ("Menu", "String"),
+];
+
+pub fn native_ctor_sig(ty: &str) -> Option<BSig> {
+    let (t, p) = NATIVE_CTORS.iter().find(|(t, _)| *t == ty)?;
+    Some(build_sig(t, p, "Unit"))
+}
+
+/// Widget properties that can be assigned (lowercase).
+pub const WIDGET_SETTABLE: &[&str] = &[
+    "text", "title", "name", "checked", "value", "min", "max", "width", "height", "enabled", "visible", "selected", "horizontal", "onclick", "onchanged", "ontick", "tickinterval",
+];
+
+pub fn native_prop_settable(ty: &str, name: &str) -> bool {
+    is_widget(ty) && WIDGET_SETTABLE.contains(&name.to_lowercase().as_str())
+}
+
 pub const NATIVE_PROPS: &[(&str, &str, &str)] = &[
+    ("Bitmap", "Width", "Integer"),
+    ("Bitmap", "Height", "Integer"),
+    ("Widget", "Text", "String"),
+    ("Widget", "Title", "String"),
+    ("Widget", "Name", "String"),
+    ("Widget", "Checked", "Boolean"),
+    ("Widget", "Value", "Double"),
+    ("Widget", "Min", "Double"),
+    ("Widget", "Max", "Double"),
+    ("Widget", "Width", "Integer"),
+    ("Widget", "Height", "Integer"),
+    ("Widget", "Enabled", "Boolean"),
+    ("Widget", "Visible", "Boolean"),
+    ("Widget", "Selected", "Integer"),
+    ("Widget", "Horizontal", "Boolean"),
+    ("Widget", "ItemCount", "Integer"),
+    ("Widget", "TickInterval", "Integer"),
+    ("Widget", "OnClick", "Action"),
+    ("Widget", "OnChanged", "Action"),
+    ("Widget", "OnTick", "Action"),
+    ("Thread", "IsAlive", "Boolean"),
+    ("Mutex", "IsLocked", "Boolean"),
+    ("AtomicInteger", "Value", "Integer"),
     ("JsonValue", "Count", "Integer"),
     ("JsonValue", "IsNull", "Boolean"),
     ("JsonValue", "IsObject", "Boolean"),
@@ -451,12 +594,14 @@ pub const NATIVE_PROPS: &[(&str, &str, &str)] = &[
 ];
 
 pub fn native_method_sig(ty: &str, name: &str) -> Option<BSig> {
-    let (_, n, params, ret) = NATIVE_METHODS.iter().find(|(t, n, _, _)| *t == ty && n.eq_ignore_ascii_case(name))?;
+    let fam = if is_widget(ty) { "Widget" } else { ty };
+    let (_, n, params, ret) = NATIVE_METHODS.iter().find(|(t, n, _, _)| (*t == ty || *t == fam) && n.eq_ignore_ascii_case(name))?;
     Some(build_sig(n, params, ret))
 }
 
 pub fn native_prop_ty(ty: &str, name: &str) -> Option<Ty> {
-    NATIVE_PROPS.iter().find(|(t, n, _)| *t == ty && n.eq_ignore_ascii_case(name)).map(|(_, _, r)| parse_ty(r))
+    let fam = if is_widget(ty) { "Widget" } else { ty };
+    NATIVE_PROPS.iter().find(|(t, n, _)| (*t == ty || *t == fam) && n.eq_ignore_ascii_case(name)).map(|(_, _, r)| parse_ty(r))
 }
 
 pub fn static_prop(full_name: &str) -> Option<(&'static str, Ty)> {
@@ -613,6 +758,9 @@ pub fn ns_display(ns: &str) -> &'static str {
         "nvb.data" => "NVB.Data",
         "nvb.web" => "NVB.Web",
         "nvb.security" => "NVB.Security",
+        "nvb.gui" => "NVB.GUI",
+        "nvb.graphics" => "NVB.Graphics",
+        "nvb.threading" => "NVB.Threading",
         _ => "NVB.Testing",
     }
 }

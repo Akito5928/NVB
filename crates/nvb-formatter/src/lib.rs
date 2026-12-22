@@ -92,7 +92,7 @@ pub fn format_source(src: &str) -> String {
         prev_continues = code.ends_with(" _");
         let ws = words(code);
         let mut idx = 0;
-        while idx < ws.len() && matches!(ws[idx].as_str(), "public" | "private" | "friend" | "protected" | "shared" | "overridable" | "overrides" | "mustoverride" | "mustinherit") {
+        while idx < ws.len() && matches!(ws[idx].as_str(), "public" | "private" | "friend" | "protected" | "shared" | "overridable" | "overrides" | "mustoverride" | "mustinherit" | "async") {
             idx += 1;
         }
         let w1 = ws.get(idx).map(|s| s.as_str()).unwrap_or("");

@@ -40,6 +40,8 @@ pub enum Ty {
     TimeSpan,
     /// A runtime-library object type (JsonValue, HttpResponse, Database, ...).
     Native(String),
+    /// Task / Task(Of T); `Task(Unit)` has no value.
+    Task(Box<Ty>),
 }
 
 impl Ty {
@@ -100,6 +102,9 @@ impl fmt::Display for Ty {
             Ty::DateTime => write!(f, "DateTime"),
             Ty::TimeSpan => write!(f, "TimeSpan"),
             Ty::Native(n) => write!(f, "{}", n),
+            Ty::Task(t) => {
+                if matches!(**t, Ty::Unit) { write!(f, "Task") } else { write!(f, "Task<{}>", t) }
+            }
             Ty::Func(ps, r) => {
                 let list: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
                 if matches!(**r, Ty::Unit) {
@@ -293,6 +298,7 @@ pub struct FuncDecl {
     pub ret: Option<TypeRef>,
     pub is_sub: bool,
     pub private: bool,
+    pub is_async: bool,
     pub type_params: Vec<TypeParam>,
     pub body: Vec<Stmt>,
     /// Set by the checker.
@@ -389,6 +395,7 @@ pub enum ExprKind {
     ArrayLit(Vec<Expr>),
     New(TypeRef, Vec<Arg>),
     Lambda(Box<LambdaDecl>),
+    Await(Box<Expr>),
     /// `TypeOf expr Is Type`
     TypeOf(Box<Expr>, TypeRef),
     /// `CType(expr, Type)` / `DirectCast` (false) and `TryCast` (true)

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "nvb_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "nvb"
 path = "src/main.rs"

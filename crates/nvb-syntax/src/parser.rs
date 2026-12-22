@@ -495,6 +495,17 @@ impl Parser {
                         self.advance();
                     }
                     match self.peek() {
+                        Tok::Kw("async") => {
+                            self.advance();
+                            let mut st = match self.peek() {
+                                Tok::Kw("function") | Tok::Kw("sub") => self.parse_func(private)?,
+                                _ => return self.unexpected("Function or Sub after 'Async'"),
+                            };
+                            if let StmtKind::Func(f) = &mut st {
+                                f.is_async = true;
+                            }
+                            st
+                        }
                         Tok::Kw("function") | Tok::Kw("sub") => self.parse_func(private)?,
                         Tok::Kw("module") => self.parse_module()?,
                         Tok::Kw("dim") | Tok::Kw("const") => self.parse_dim()?,
@@ -518,7 +529,17 @@ impl Parser {
                 "enum" => self.parse_enum(false)?,
                 "delegate" => self.parse_delegate()?,
                 "using" => self.parse_using()?,
-                "async" => return self.not_implemented("Async/Await"),
+                "async" => {
+                    self.advance();
+                    let mut st = match self.peek() {
+                        Tok::Kw("function") | Tok::Kw("sub") => self.parse_func(false)?,
+                        _ => return self.unexpected("Function or Sub after 'Async'"),
+                    };
+                    if let StmtKind::Func(f) = &mut st {
+                        f.is_async = true;
+                    }
+                    st
+                }
                 "imports" => return self.err("NVB1013", "'Imports' must appear at the top level of a file"),
                 _ => self.parse_expr_or_assign()?,
             },
@@ -577,7 +598,7 @@ impl Parser {
             return Ok(StmtKind::Expr(Expr::new(ExprKind::Call(Box::new(lhs), args), span)));
         }
         match lhs.kind {
-            ExprKind::Call(..) | ExprKind::Ident(_) | ExprKind::Member(..) => Ok(StmtKind::Expr(lhs)),
+            ExprKind::Call(..) | ExprKind::Ident(_) | ExprKind::Member(..) | ExprKind::Await(..) => Ok(StmtKind::Expr(lhs)),
             _ => self.err("NVB1021", "this expression cannot be used as a statement"),
         }
     }
@@ -913,6 +934,7 @@ impl Parser {
             ret,
             is_sub,
             private,
+            is_async: false,
             type_params,
             body,
             qname: String::new(),
@@ -1050,8 +1072,10 @@ impl Parser {
         let mut access = Access::Public;
         let mut shared = false;
         let mut modifier = MethodMod::Normal;
+        let mut is_async = false;
         loop {
             match self.peek() {
+                Tok::Kw("async") => is_async = true,
                 Tok::Kw("public") => access = Access::Public,
                 Tok::Kw("private") => access = Access::Private,
                 Tok::Kw("protected") => access = Access::Protected,
@@ -1067,7 +1091,9 @@ impl Parser {
         let kind = match self.peek().clone() {
             Tok::Kw("sub") | Tok::Kw("function") => {
                 let bodyless = is_interface || modifier == MethodMod::MustOverride;
-                MemberKind::Method(self.parse_method(bodyless)?)
+                let mut f = self.parse_method(bodyless)?;
+                f.is_async = is_async;
+                MemberKind::Method(f)
             }
             Tok::Kw("property") => {
                 self.advance();
@@ -1142,7 +1168,7 @@ impl Parser {
             self.expect_end(if is_sub { "Sub" } else { "Function" })?;
             b
         };
-        Ok(FuncDecl { name, span, params, ret, is_sub, private: false, type_params, body, qname: String::new(), param_tys: Vec::new(), ret_ty: Ty::Unknown })
+        Ok(FuncDecl { name, span, params, ret, is_sub, private: false, is_async: false, type_params, body, qname: String::new(), param_tys: Vec::new(), ret_ty: Ty::Unknown })
     }
 
     // ---------- expressions ----------
@@ -1207,6 +1233,11 @@ impl Parser {
                 self.advance();
                 let e = self.parse_bp(19)?;
                 return Ok(Expr::new(ExprKind::Unary(UnOp::Plus, Box::new(e)), span));
+            }
+            Tok::Kw("await") => {
+                self.advance();
+                let e = self.parse_bp(19)?;
+                return Ok(Expr::new(ExprKind::Await(Box::new(e)), span));
             }
             Tok::Kw("not") => {
                 self.advance();

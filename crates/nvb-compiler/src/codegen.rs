@@ -34,6 +34,7 @@ struct Compiler {
     func_index: HashMap<String, u32>,
     global_index: HashMap<String, u32>,
     class_index: HashMap<String, u32>,
+    async_set: std::collections::HashSet<String>,
     extras: Vec<Function>,
     n_srcs: usize,
     f: FnCtx,
@@ -704,7 +705,11 @@ impl Compiler {
                     self.expr(a);
                 }
                 let f = self.func_index[q];
-                self.emit(Op::Call(f, args.len() as u32));
+                if self.async_set.contains(q) {
+                    self.emit(Op::CallAsync(f, args.len() as u32));
+                } else {
+                    self.emit(Op::Call(f, args.len() as u32));
+                }
             }
             ExprKind::Index(o, i) => {
                 self.expr(o);
@@ -784,7 +789,7 @@ impl Compiler {
                 self.emit(Op::CallValue(args.len() as u32));
             }
             ExprKind::Lambda(l) => self.lambda(l),
-            ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::New(..) | ExprKind::TypeOf(..) | ExprKind::Cast(..) => {
+            ExprKind::Member(..) | ExprKind::Call(..) | ExprKind::New(..) | ExprKind::TypeOf(..) | ExprKind::Cast(..) | ExprKind::Await(..) => {
                 panic!("internal error: unresolved expression reached the code generator")
             }
         }
@@ -1221,6 +1226,7 @@ pub fn compile(prog: &Program) -> Bytecode {
         func_index: HashMap::new(),
         global_index: HashMap::new(),
         class_index: HashMap::new(),
+        async_set: funcs.iter().filter(|(f, _)| f.is_async && !f.is_sub).map(|(f, _)| f.qname.clone()).collect(),
         extras: Vec::new(),
         n_srcs: srcs.len(),
         f: FnCtx::new(true, Ty::Unit),

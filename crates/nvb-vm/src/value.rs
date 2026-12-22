@@ -79,6 +79,12 @@ pub enum NativeObj {
     Udp(std::net::UdpSocket),
     Server(Rc<crate::web::ServerState>),
     Request(Rc<crate::web::Request>),
+    Bitmap(crate::graphics::BitmapRef),
+    Widget(crate::gui::WidgetRef),
+    Task(crate::threading::TaskData),
+    Thread(crate::threading::ThreadData),
+    Mutex(bool),
+    Atomic(i64),
 }
 
 /// Runtime error that becomes an NVB exception.
@@ -196,6 +202,12 @@ impl Value {
                 NativeObj::Udp(_) => "UdpSocket".into(),
                 NativeObj::Server(_) => "WebServer".into(),
                 NativeObj::Request(r) => format!("{} {}", r.method, r.path),
+                NativeObj::Bitmap(b) => format!("Bitmap {}x{}", b.borrow().w, b.borrow().h),
+                NativeObj::Widget(w) => w.borrow().kind.clone(),
+                NativeObj::Task(_) => "Task".into(),
+                NativeObj::Thread(_) => "Thread".into(),
+                NativeObj::Mutex(_) => "Mutex".into(),
+                NativeObj::Atomic(a) => a.to_string(),
             },
         }
     }
@@ -243,7 +255,14 @@ pub fn equals(a: &Value, b: &Value) -> bool {
         (Value::Exc(x), Value::Exc(y)) => Rc::ptr_eq(x, y),
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
         (Value::Closure(x), Value::Closure(y)) => Rc::ptr_eq(x, y),
-        (Value::Native(x), Value::Native(y)) => Rc::ptr_eq(x, y),
+        (Value::Native(x), Value::Native(y)) => {
+            Rc::ptr_eq(x, y)
+                || match (&*x.borrow(), &*y.borrow()) {
+                    (NativeObj::Widget(a), NativeObj::Widget(b)) => Rc::ptr_eq(a, b),
+                    (NativeObj::Bitmap(a), NativeObj::Bitmap(b)) => Rc::ptr_eq(a, b),
+                    _ => false,
+                }
+        }
         (Value::Pair(x), Value::Pair(y)) => equals(&x.0, &y.0) && equals(&x.1, &y.1),
         _ => compare(a, b) == Some(Ordering::Equal),
     }

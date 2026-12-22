@@ -2,9 +2,12 @@
 mod builtins;
 mod data;
 mod datetime;
+pub mod graphics;
+pub mod gui;
 mod json;
 mod net;
 mod security;
+pub mod threading;
 mod value;
 mod vm;
 mod web;

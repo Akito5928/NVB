@@ -57,7 +57,7 @@ fn diagnostics_have_code_location_and_hint() {
         ("nullable", "Dim s As String? = \"a\"\nDim t As String = s\n", "NVB2031"),
         ("import", "Print File.Exists(\"a\")\n", "Imports NVB.IO"),
         ("structure", "Structure Foo\nEnd Structure\n", "NVB1090"),
-        ("gui", "Imports NVB.GUI\n", "NVB2006"),
+        ("unknown_ns", "Imports NVB.Unknown\n", "NVB2007"),
         ("rettype", "Function F()\nEnd Function\n", "NVB2011"),
         ("args", "Function F(a As Integer) As Integer\nReturn a\nEnd Function\nPrint F()\n", "NVB2051"),
         ("missing_end", "If True Then\nPrint 1\n", "NVB1012"),

@@ -92,6 +92,8 @@ pub enum Op {
     MakeClosure(u32, u32),
     /// call the closure below the N arguments
     CallValue(u32),
+    /// call an Async function: runs it and pushes a completed Task (function index, argument count)
+    CallAsync(u32, u32),
     /// set field by name index: stack = object, value
     SetProp(u32),
 }
@@ -149,6 +151,7 @@ pub fn disassemble(bc: &Bytecode) -> String {
                 }
                 Op::MakeClosure(f2, _) => format!("   ; {}", bc.functions[*f2 as usize].name),
                 Op::NewObject(c) => format!("   ; {}", bc.classes[*c as usize].name),
+                Op::CallAsync(f2, _) => format!("   ; async {}", bc.functions[*f2 as usize].name),
                 Op::Call(f2, _) => format!("   ; {}", bc.functions[*f2 as usize].name),
                 Op::LoadGlobal(g) | Op::StoreGlobal(g) => format!("   ; {}", bc.global_names[*g as usize]),
                 _ => String::new(),

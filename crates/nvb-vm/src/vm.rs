@@ -306,7 +306,7 @@ impl Vm {
         }
     }
 
-    pub(crate) fn call_value_sync(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RtErr> {
+    pub fn call_value_sync(&mut self, f: &Value, args: Vec<Value>) -> Result<Value, RtErr> {
         match f {
             Value::Closure(c) => {
                 let mut all: Vec<Value> = c.caps.iter().map(|cap| Value::Cell(cap.clone())).collect();
@@ -437,10 +437,39 @@ impl Vm {
                     },
                     NativeObj::Server(s) => crate::web::server_prop(s, name),
                     NativeObj::Request(r) => crate::web::request_prop(r, name),
+                    NativeObj::Bitmap(bm) => crate::graphics::get_prop(&bm.borrow(), name),
+                    NativeObj::Widget(w) => crate::gui::get_prop(&w.borrow(), name),
+                    NativeObj::Task(d) => match name {
+                        "result" => crate::threading::await_task(recv),
+                        "iscompleted" => Ok(Value::Bool(true)),
+                        "isfaulted" => Ok(Value::Bool(d.error.is_some())),
+                        _ => rt("InvalidOperationException", format!("Task has no property '{}'", name)),
+                    },
+                    NativeObj::Thread(_) => match name {
+                        "isalive" => Ok(Value::Bool(false)),
+                        _ => rt("InvalidOperationException", format!("Thread has no property '{}'", name)),
+                    },
+                    NativeObj::Mutex(m) => match name {
+                        "islocked" => Ok(Value::Bool(*m)),
+                        _ => rt("InvalidOperationException", format!("Mutex has no property '{}'", name)),
+                    },
+                    NativeObj::Atomic(a) => match name {
+                        "value" => Ok(i32::try_from(*a).map(Value::Int).unwrap_or(Value::Long(*a))),
+                        _ => rt("InvalidOperationException", format!("AtomicInteger has no property '{}'", name)),
+                    },
                 }
             }
             _ => rt("InvalidOperationException", "not a native value"),
         }
+    }
+
+    fn native_set(&mut self, obj: &Value, name: &str, v: Value) -> Result<(), RtErr> {
+        if let Value::Native(n) = obj {
+            if let NativeObj::Widget(w) = &*n.borrow() {
+                return crate::gui::set_prop(&mut w.borrow_mut(), name, v);
+            }
+        }
+        rt("InvalidOperationException", format!("the property '{}' cannot be set", name))
     }
 
     fn native_call(&mut self, recv: &Value, name: &str, args: Vec<Value>) -> Result<Value, RtErr> {
@@ -449,14 +478,37 @@ impl Vm {
             Value::Native(n) => {
                 enum K {
                     Server(Rc<crate::web::ServerState>),
+                    Widget(crate::gui::WidgetRef),
+                    Thread,
+                    Task,
                     Other,
                 }
                 let k = match &*n.borrow() {
                     NativeObj::Server(s) => K::Server(s.clone()),
+                    NativeObj::Widget(w) => K::Widget(w.clone()),
+                    NativeObj::Thread(_) => K::Thread,
+                    NativeObj::Task(_) => K::Task,
                     _ => K::Other,
                 };
-                if let K::Server(s) = k {
-                    return crate::web::server_method(self, &s, name, &args);
+                match k {
+                    K::Server(s) => return crate::web::server_method(self, &s, name, &args),
+                    K::Widget(w) => {
+                        if let Some(r) = crate::gui::interact(self, &w, name, &args)? {
+                            return Ok(r);
+                        }
+                        if let Some(r) = crate::gui::call_method(&w, name, &args)? {
+                            return Ok(r);
+                        }
+                        return rt("InvalidOperationException", format!("widget has no method '{}'", name));
+                    }
+                    K::Thread => return crate::threading::thread_method(self, n, name),
+                    K::Task => {
+                        return match name {
+                            "wait" => crate::threading::await_task(recv).map(|_| Value::Nothing),
+                            _ => rt("InvalidOperationException", format!("Task has no method '{}'", name)),
+                        }
+                    }
+                    K::Other => {}
                 }
                 let mut b = n.borrow_mut();
                 match &mut *b {
@@ -468,7 +520,10 @@ impl Vm {
                     NativeObj::TcpServer(l) => crate::net::tcp_server_method(l, name),
                     NativeObj::Udp(u) => crate::net::udp_method(u, name, &args),
                     NativeObj::Request(r) => crate::web::request_method(r, name, &args),
-                    NativeObj::Server(_) => unreachable!(),
+                    NativeObj::Bitmap(bm) => crate::graphics::call_method(bm, name, &args),
+                    NativeObj::Mutex(m) => crate::threading::mutex_method(m, name),
+                    NativeObj::Atomic(a) => crate::threading::atomic_method(a, name, &args),
+                    NativeObj::Server(_) | NativeObj::Widget(_) | NativeObj::Thread(_) | NativeObj::Task(_) => unreachable!(),
                 }
             }
             _ => rt("InvalidOperationException", "not a native value"),
@@ -706,6 +761,29 @@ impl Vm {
                     args
                 };
                 let r = match name.as_str() {
+                    "Application.Run" => {
+                        let w = crate::gui::widget_of(&args[0])?;
+                        match crate::gui::backend() {
+                            Some(f) => {
+                                f(self, w).map_err(|e| RtErr { kind: "InvalidOperationException", message: format!("GUI error: {}", e) })?;
+                                Value::Nothing
+                            }
+                            None => return rt("InvalidOperationException", "this build of nvb cannot open windows: use the GUI-enabled build (see docs/gui.md)"),
+                        }
+                    }
+                    "Task.Run" => {
+                        let r = self.call_value_sync(&args[0], vec![]);
+                        crate::threading::completed(r)
+                    }
+                    "Task.Await" => crate::threading::await_task(&args[0])?,
+                    "Task.Delay" => {
+                        std::thread::sleep(std::time::Duration::from_millis(args[0].as_i64().unwrap_or(0).max(0) as u64));
+                        crate::threading::completed(Ok(Value::Nothing))
+                    }
+                    n if n.ends_with("Async") && n != "Task.Async" => {
+                        let r = call_builtin(&n[..n.len() - 5], args, &mut *self.out);
+                        crate::threading::completed(r)
+                    }
                     "TypeOf" => Value::Bool(self.is_instance(&args[0], &args[1].display())),
                     "TryCast" => {
                         if self.is_instance(&args[0], &args[1].display()) { args[0].clone() } else { Value::Nothing }
@@ -899,6 +977,14 @@ impl Vm {
                 };
                 self.stack.push(Value::Bool(r));
             }
+            Op::CallAsync(f, argc) => {
+                if self.frames.len() >= MAX_FRAMES {
+                    return rt("InvalidOperationException", "stack overflow: recursion is too deep");
+                }
+                let args = self.pop_n(argc as usize);
+                let r = self.call_sync(f as usize, args);
+                self.stack.push(crate::threading::completed(r));
+            }
             Op::MakeCell => {
                 let v = self.pop();
                 self.stack.push(Value::Cell(Rc::new(RefCell::new(v))));
@@ -963,6 +1049,10 @@ impl Vm {
                         }
                     }
                     Value::Nothing => return rt("NullReferenceException", "Object reference is Nothing"),
+                    Value::Native(_) => {
+                        let nm = self.bc.names[n as usize].clone();
+                        self.native_set(&obj, &nm, v)?;
+                    }
                     _ => return rt("InvalidOperationException", "cannot set a property on this value"),
                 }
             }

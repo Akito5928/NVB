@@ -254,7 +254,18 @@ impl Checker {
             }
             "datetime" => Ty::DateTime,
             "timespan" => Ty::TimeSpan,
-            n if canonical_native(n).is_some() => {
+            "task" => match t.args.len() {
+                0 => Ty::Task(Box::new(Ty::Unit)),
+                1 => {
+                    let inner = self.resolve_type(&t.args[0]);
+                    Ty::Task(Box::new(inner))
+                }
+                _ => {
+                    self.err("NVB2002", t.span, "'Task' takes at most one type argument");
+                    return Ty::Unknown;
+                }
+            },
+            n if canonical_native(n).is_some() && !self.classes.contains_key(n) && !self.generic_classes.contains_key(n) => {
                 let c = canonical_native(n).unwrap();
                 let ok = native_type_imports(c).iter().any(|i| self.imports.contains(*i)) || self.imports.contains("nvb");
                 if !ok {
@@ -306,7 +317,7 @@ impl Checker {
                 }
                 Ty::Dict(Box::new(k), Box::new(v))
             }
-            "decimal" | "task" => {
+            "decimal" => {
                 self.err_hint(
                     "NVB2091",
                     t.span,
@@ -620,6 +631,9 @@ impl Checker {
                 }
             }
         };
+        if f.is_async && !f.is_sub && !matches!(ret, Ty::Task(_) | Ty::Unknown) {
+            self.err_hint("NVB2086", f.span, format!("an Async Function must return Task or Task(Of T), not '{}'", ret), "write 'Async Function F() As Task(Of Integer)'");
+        }
         f.qname = qname.clone();
         f.param_tys = params.iter().map(|p| p.ty.clone()).collect();
         f.ret_ty = ret.clone();
@@ -729,7 +743,12 @@ impl Checker {
 
     fn check_func(&mut self, f: &mut FuncDecl, module: Option<&str>) {
         self.cur_module = module.map(|m| m.to_string());
-        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub, infer: false, rets: Vec::new() });
+        let ret_ctx = match (&f.ret_ty, f.is_async && !f.is_sub) {
+            (Ty::Task(t), true) => (**t).clone(),
+            (r, _) => r.clone(),
+        };
+        let ctx_is_sub = f.is_sub || (f.is_async && matches!(&f.ret_ty, Ty::Task(t) if matches!(**t, Ty::Unit)));
+        self.func = Some(FuncCtx { ret: ret_ctx, is_sub: ctx_is_sub, infer: false, rets: Vec::new() });
         self.loops.clear();
         self.push();
         for (p, ty) in f.params.iter().zip(f.param_tys.clone()) {
@@ -1102,7 +1121,7 @@ impl Checker {
                     self.check_expr(value, Some(&g.ty));
                     self.coerce(value, &g.ty);
                     *target = probe;
-                } else if matches!(&probe.kind, ExprKind::Prop(o, _, _) if matches!(o.ty, Ty::Class(_))) {
+                } else if matches!(&probe.kind, ExprKind::Prop(o, p, _) if matches!(o.ty, Ty::Class(_)) || matches!(&o.ty, Ty::Native(n) if native_prop_settable(n, p))) {
                     let ty = probe.ty.clone();
                     self.check_expr(value, Some(&ty));
                     self.coerce(value, &ty);
@@ -1188,16 +1207,7 @@ impl Checker {
     fn check_class_import(&mut self, class: &str, span: Span) {
         if let Some(ns) = class_import(class) {
             if !self.imports.contains(ns) && !self.imports.contains("nvb") {
-                let proper = match ns {
-                    "nvb.io" => "NVB.IO",
-                    "nvb.system" => "NVB.System",
-                    "nvb.json" => "NVB.JSON",
-                    "nvb.net" => "NVB.Net",
-                    "nvb.data" => "NVB.Data",
-                    "nvb.web" => "NVB.Web",
-                    "nvb.security" => "NVB.Security",
-                    _ => "NVB.Testing",
-                };
+                let proper = ns_display(ns);
                 self.err_hint("NVB2004", span, format!("'{}' requires 'Imports {}'", class, proper), format!("add 'Imports {}' at the top of the file", proper));
             }
         }
@@ -1359,6 +1369,47 @@ impl Checker {
             Ty::Exception => "exception".into(),
             _ => return None,
         })
+    }
+
+    fn check_await(&mut self, e: &mut Expr) -> Ty {
+        let span = e.span;
+        let mut inner = match take(e).kind {
+            ExprKind::Await(i) => i,
+            _ => unreachable!(),
+        };
+        self.check_expr(&mut inner, None);
+        let ty = match inner.ty.clone() {
+            Ty::Task(t) => *t,
+            Ty::Unknown => Ty::Unknown,
+            other => {
+                self.err_hint("NVB2087", span, format!("'Await' needs a Task, found '{}'", other), "call an Async function or a method that returns Task");
+                Ty::Unknown
+            }
+        };
+        e.kind = ExprKind::BuiltinCall("Task.Await".to_string(), vec![*inner]);
+        e.ty = ty.clone();
+        ty
+    }
+
+    fn task_member(&mut self, e: &mut Expr, obj: Box<Expr>, inner: Ty, name: &str, span: Span) -> Ty {
+        let lname = lower(name);
+        let (kind, ty) = match lname.as_str() {
+            "result" => {
+                if matches!(inner, Ty::Unit) {
+                    self.err("NVB2001", span, "a Task without a result has no 'Result'");
+                }
+                (ExprKind::Prop(obj, lname, false), inner)
+            }
+            "iscompleted" | "isfaulted" => (ExprKind::Prop(obj, lname, false), Ty::Boolean),
+            "wait" => (ExprKind::MethodCall(obj, lname, vec![], false), Ty::Unit),
+            _ => {
+                self.err("NVB2001", span, format!("Task has no member '{}'", name));
+                (ExprKind::Prop(obj, lname, false), Ty::Unknown)
+            }
+        };
+        e.kind = kind;
+        e.ty = ty.clone();
+        ty
     }
 
     fn check_typeof(&mut self, e: &mut Expr) -> Ty {
@@ -1562,6 +1613,7 @@ impl Checker {
             ExprKind::New(..) => return self.check_new(e),
             ExprKind::Lambda(..) => return self.check_lambda(e, expected),
             ExprKind::TypeOf(..) => return self.check_typeof(e),
+            ExprKind::Await(..) => return self.check_await(e),
             ExprKind::Cast(..) => return self.check_cast(e),
             // already resolved
             _ => e.ty.clone(),
@@ -1887,6 +1939,25 @@ impl Checker {
         if matches!(ty, Ty::Class(_)) {
             return self.new_class(e, ty, args, span);
         }
+        if let Ty::Native(n) = &ty {
+            let n = n.clone();
+            return match native_ctor_sig(&n) {
+                Some(sig) => {
+                    let (out, _) = self.check_builtin_args(&sig, args, span);
+                    e.kind = ExprKind::NewObj(format!("native:{}", n), out);
+                    e.ty = ty.clone();
+                    ty
+                }
+                None => {
+                    self.err("NVB2017", span, format!("'New' cannot create a value of type '{}'", n));
+                    for mut a in args {
+                        self.check_expr(&mut a.value, None);
+                    }
+                    e.ty = Ty::Unknown;
+                    Ty::Unknown
+                }
+            };
+        }
         let mut out_args = Vec::new();
         let name;
         match &ty {
@@ -2039,6 +2110,10 @@ impl Checker {
             let lift = nullc && ot.is_nullable();
             let cn = cn.clone();
             return self.instance_member(e, obj, &cn, &name, nullc, lift, None, span);
+        }
+        if let Ty::Task(t) = &recv {
+            let t = (**t).clone();
+            return self.task_member(e, obj, t, &name, span);
         }
         if let Some(tn) = native_type_name(&recv) {
             let lift = nullc && ot.is_nullable();
@@ -2275,6 +2350,27 @@ impl Checker {
     }
 
     fn finish_builtin_call(&mut self, e: &mut Expr, full: &str, args: Vec<Arg>, span: Span) -> Ty {
+        if full.eq_ignore_ascii_case("Task.Run") {
+            if args.len() != 1 {
+                self.err("NVB2050", span, "'Task.Run' takes exactly one argument (a function)");
+                e.ty = Ty::Unknown;
+                return Ty::Unknown;
+            }
+            let mut v = args.into_iter().next().unwrap().value;
+            self.check_expr(&mut v, None);
+            let ty = match &v.ty {
+                Ty::Func(ps, r) if ps.is_empty() => Ty::Task(r.clone()),
+                Ty::Unknown => Ty::Unknown,
+                other => {
+                    let o = other.clone();
+                    self.err("NVB2020", v.span, format!("Task.Run needs a function without parameters, found '{}'", o));
+                    Ty::Unknown
+                }
+            };
+            e.kind = ExprKind::BuiltinCall("Task.Run".to_string(), vec![v]);
+            e.ty = ty.clone();
+            return ty;
+        }
         let sig = builtin_sig(full).unwrap();
         let (out, ret) = self.check_builtin_args(&sig, args, span);
         e.kind = ExprKind::BuiltinCall(sig.name.to_string(), out);
@@ -2309,6 +2405,10 @@ impl Checker {
             let lift = nullc && ot.is_nullable();
             let cn = cn.clone();
             return self.instance_member(e, obj, &cn, name, nullc, lift, Some(args), span);
+        }
+        if let Ty::Task(t) = &recv {
+            let t = (**t).clone();
+            return self.task_member(e, obj, t, name, span);
         }
         if let Some(tn) = native_type_name(&recv) {
             let lift = nullc && ot.is_nullable();
