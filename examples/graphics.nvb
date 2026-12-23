@@ -1,0 +1,24 @@
+' NVB.Graphics: draw, save, load
+Imports NVB.Graphics
+Imports NVB.IO
+
+Dim img = New Bitmap(64, 48)
+img.Clear(Color.White)
+img.FillRect(4, 4, 20, 12, Color.Red)
+img.DrawLine(0, 47, 63, 47, Color.Blue)
+img.DrawEllipse(30, 10, 20, 20, Color.Black)
+img.DrawText("NVB", 4, 30, Color.Black)
+
+Print img.Width, img.Height
+Print img.GetPixel(5, 5) = Color.Red
+Print img.GetPixel(10, 47) = Color.Blue
+
+Dim file1 = Path.Combine(Path.GetTempPath(), "nvb_example_graphics.png")
+img.Save(file1)
+Dim loaded = Bitmap.Load(file1)
+Print loaded.Width, loaded.Height
+Print loaded.GetPixel(5, 5) = Color.Red
+
+Dim small = loaded.Crop(4, 4, 8, 8).Resize(16, 16)
+Print small.Width, small.Height, small.GetPixel(0, 0) = Color.Red
+File.Delete(file1)

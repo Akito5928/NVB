@@ -8,12 +8,16 @@
 | NVB.IO | `Imports NVB.IO` | `File.ReadAllText WriteAllText AppendAllText Exists Delete ReadAllLines WriteAllLines`, `Directory.Exists CreateDirectory GetFiles`, `Path.Combine GetFileName GetExtension GetDirectoryName GetTempPath` |
 | NVB.System | `Imports NVB.System` | `Environment.GetVariable NewLine OSName CurrentDirectory` |
 | NVB.Testing | `Imports NVB.Testing` | `Assert.True False Equal NotEqual Fail` (throw `AssertionException`) |
+| NVB.Graphics | `Imports NVB.Graphics` | `Bitmap`, `Color` ([details](gui.md)) |
+| NVB.GUI | `Imports NVB.GUI` | widgets, `Application.Run`, `MessageBox.Show` ([details](gui.md)) |
+| NVB.Threading | `Imports NVB.Threading` | `Thread`, `Mutex`, `AtomicInteger` ([details](gui.md)) |
+
+`Task`, `Async` and `Await` need no import. Execution is cooperative: see [gui.md](gui.md).
 
 Exception types: Exception, ArithmeticException, DivideByZeroException, OverflowException, IndexOutOfRangeException,
 KeyNotFoundException, InvalidCastException, FormatException, ArgumentException, IOException, NullReferenceException,
 InvalidOperationException, AssertionException. `ex.Message` is available.
 
-Not implemented: GUI, Graphics, Threading.
 Importing an unimplemented namespace is a compile error (NVB2006) so nothing silently pretends to work.
 
 ## NVB.JSON (`Imports NVB.JSON`)
@@ -31,7 +35,7 @@ A DateTime is a wall-clock value (microsecond resolution); only local/UTC conver
 ## NVB.Net (`Imports NVB.Net`)
 `Http.Get/GetString/Post/Put/Delete` (HTTP and HTTPS through rustls, redirects, chunked bodies), `HttpResponse` (`StatusCode`, `Ok`, `Text`, `Header(name)`, `Json()`); `Dns.Resolve(host)`;
 `Tcp.Connect(host, port)` / `Tcp.Listen(port)` with `TcpClient` (`Send`, `ReceiveLine`, `Receive(n)`, `Close`, `Connected`) and `TcpServer` (`Accept`, `Port`); `Udp.Bind(port)` with `UdpSocket` (`SendTo`, `Receive(timeoutMs)`, `Port`).
-Network failures raise `NetworkException`. Not implemented: WebSocket, request headers on the client, asynchronous I/O.
+Network failures raise `NetworkException`. Not implemented: WebSocket, request headers on the client, non-blocking I/O.
 HTTPS was implemented with `rustls` but could not be exercised against a real server during development (no internet); please verify it in your environment.
 
 ## NVB.Data (`Imports NVB.Data`)

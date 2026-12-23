@@ -1,0 +1,36 @@
+' NVB.GUI without opening a window: build widgets, raise events from code.
+' Application.Run(window) needs the GUI-enabled build (see docs/gui.md).
+Imports NVB.GUI
+
+Dim window = New Window("Demo")
+Dim label = New Label("0 clicks")
+Dim button = New Button("Click me")
+Dim box = New TextBox("")
+Dim check = New CheckBox("Agree")
+Dim list = New ListView()
+label.Name = "status"
+list.AddItem("one")
+list.AddItem("two")
+
+Dim count = 0
+button.OnClick = Sub()
+    count = count + 1
+    label.Text = count & " clicks"
+End Sub
+box.OnChanged = Sub() Print "typed: " & box.Text
+
+window.Add(label)
+window.Add(button)
+window.Add(box)
+window.Add(check)
+window.Add(list)
+
+button.Click()
+button.Click()
+box.Type("hello")
+check.Click()
+list.Select(1)
+
+Print label.Text
+Print check.Checked, list.Selected, list.ItemCount
+Print window.Dump()

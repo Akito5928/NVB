@@ -214,8 +214,7 @@ fn enum_paramarray_collection_diagnostics() {
 fn no_old_project_names_in_cli_output() {
     let h = Command::new(bin()).arg("help").output().unwrap();
     let text = String::from_utf8_lossy(&h.stdout).to_lowercase();
-    assert!(!text.contains("nvba"));
-    assert!(!text.contains("next vba"));
+    assert!(!text.contains(&legacy_marker()));
     assert!(text.contains("next visualbasic"));
 }
 
@@ -433,4 +432,101 @@ fn examples_are_portable_and_security_functions_work() {
     let (out, err, ok) = run_src("security", src);
     assert!(ok, "{}", err);
     assert_eq!(out, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\na9993e364706816aba3e25717850c26c9cd0d89d\nf7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\nTWFueSBoYW5kcw== Many hands\nTrue False\n32 36\nTrue\n");
+}
+
+fn expect_compile_errors(cases: &[(&str, &str, &[&str])]) {
+    for (name, src, needles) in cases {
+        let (_, err, ok) = run_src(name, src);
+        assert!(!ok, "{} should fail", name);
+        for n in needles.iter() {
+            assert!(err.contains(n), "{}: expected '{}' in:\n{}", name, n, err);
+        }
+    }
+}
+
+#[test]
+fn async_diagnostics() {
+    expect_compile_errors(&[
+        ("await_int", "Async Sub M()\n    Dim x = Await 5\nEnd Sub\nM()\n", &["NVB2087"]),
+        ("async_ret", "Async Function F() As Integer\n    Return 1\nEnd Function\n", &["NVB2086"]),
+        ("async_method", "Class C\n    Public Async Function F() As Task(Of Integer)\n        Return 1\n    End Function\nEnd Class\n", &["NVB2090"]),
+    ]);
+}
+
+#[test]
+fn gui_graphics_threading_need_imports() {
+    expect_compile_errors(&[
+        ("need_gui", "Dim w = New Window(\"a\")\n", &["Imports NVB.GUI"]),
+        ("need_gfx", "Dim b = New Bitmap(2, 2)\n", &["Imports NVB.Graphics"]),
+        ("need_thread", "Dim m = New Mutex()\n", &["Imports NVB.Threading"]),
+    ]);
+}
+
+#[test]
+fn widget_property_types_are_checked() {
+    expect_compile_errors(&[
+        ("text_int", "Imports NVB.GUI\nDim b = New Button(\"a\")\nb.Text = 1\n", &["NVB2020"]),
+        ("checked_str", "Imports NVB.GUI\nDim b = New CheckBox(\"a\")\nb.Checked = \"x\"\n", &["NVB2020"]),
+        ("read_only", "Imports NVB.GUI\nDim b = New ListView()\nb.ItemCount = 1\n", &["NVB2023"]),
+    ]);
+}
+
+#[test]
+fn application_run_needs_the_gui_build() {
+    let (_, err, ok) = run_src("app_run", "Imports NVB.GUI\nApplication.Run(New Window(\"a\"))\n");
+    assert!(!ok);
+    assert!(err.contains("GUI-enabled build"), "{}", err);
+}
+
+#[test]
+fn message_box_is_silent_without_the_gui_build() {
+    let (out, err, ok) = run_src("msgbox", "Imports NVB.GUI\nMessageBox.Show(\"hi\", \"title\")\nPrint \"after\"\n");
+    assert!(ok, "{}", err);
+    assert_eq!(out, "after\n");
+}
+
+#[test]
+fn widget_misuse_raises_exceptions() {
+    let src = "Imports NVB.GUI\nDim b = New Button(\"a\")\nTry\n    b.Add(New Label(\"x\"))\nCatch ex As Exception\n    Print ex.Message\nEnd Try\nDim p = New Panel()\nTry\n    p.Add(p)\nCatch ex As Exception\n    Print ex.Message\nEnd Try\nb.Enabled = False\nTry\n    b.Click()\nCatch ex As Exception\n    Print ex.Message\nEnd Try\n";
+    let (out, err, ok) = run_src("widget_misuse", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "a Button cannot contain other widgets\na widget cannot contain itself\nthe Button is disabled or hidden\n");
+}
+
+#[test]
+fn thread_errors_surface_at_join_and_mutex_relock_fails() {
+    let src = "Imports NVB.Threading\nDim t = New Thread(Sub()\n    Throw New Exception(\"in thread\")\nEnd Sub)\nt.Start()\nPrint \"started\"\nTry\n    t.Join()\nCatch ex As Exception\n    Print ex.Message\nEnd Try\nDim m = New Mutex()\nm.Lock()\nTry\n    m.Lock()\nCatch ex As InvalidOperationException\n    Print \"relock\"\nEnd Try\n";
+    let (out, err, ok) = run_src("threads", src);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "started\nin thread\nrelock\n");
+}
+
+/// Built from parts so that this file does not contain the text it looks for.
+fn legacy_marker() -> String {
+    ["v", "b", "a"].concat()
+}
+
+#[test]
+fn no_legacy_project_name_anywhere_in_the_repository() {
+    fn scan(dir: &std::path::Path, marker: &str, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_lowercase();
+            // build output and VCS data are not part of the sources
+            if path.is_dir() && (name == "target" || name == ".git") {
+                continue;
+            }
+            if name.contains(marker) {
+                found.push(format!("file name: {}", path.display()));
+            }
+            if path.is_dir() {
+                scan(&path, marker, found);
+            } else if String::from_utf8_lossy(&std::fs::read(&path).unwrap()).to_lowercase().contains(marker) {
+                found.push(format!("contents: {}", path.display()));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    scan(&repo_root(), &legacy_marker(), &mut found);
+    assert!(found.is_empty(), "legacy project name found:\n{}", found.join("\n"));
 }

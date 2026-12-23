@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HELP: &str = "\
-Next VisualBasic (NVB) - Free VBA. Beyond Office.
+Next VisualBasic (NVB) - Free VB. Beyond Office.
 
 USAGE:
     nvb <command> [arguments]

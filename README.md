@@ -1,14 +1,15 @@
 # Next VisualBasic (NVB)
 
-**Free VBA. Beyond Office.**
+**Free VB. Beyond Office.**
 
 NVB keeps the readable syntax of Visual Basic and removes the dependency on Office: a standalone,
 statically typed, null-safe language with a compiler, a bytecode VM and a CLI, written in Rust.
 
-> **Status: 0.5 (milestone 5).** The language core, classes/interfaces/inheritance, compiler pipeline, VM, CLI and a first
-> standard library slice work and are tested. Many parts of the master specification are **not
-> implemented yet** (async, GUI, Graphics, multi-file projects, package manager ...).
-> See [docs/STATUS.md](docs/STATUS.md) for the exact list. This is not a 1.0 release.
+> **Status: 0.6 (milestone 6).** Language core, classes, generics, lambdas, VM, CLI and a standard library
+> including Graphics and a GUI widget model work and are tested. Async/Await and Threading are
+> **cooperative** (nothing runs in parallel), the window renderer is **unverified**, and multi-file
+> projects, the package manager and more are not implemented.
+> See [docs/STATUS.md](docs/STATUS.md). This is not a 1.0 release.
 
 ```vb
 Module Main
@@ -47,9 +48,11 @@ nvb run examples/basics.nvb   # run a single file
 | `nvb-vm` | virtual machine and runtime library |
 | `nvb-formatter` | `nvb fmt` |
 | `nvb-cli` | the `nvb` binary |
+| `gui/nvb-gui` | GUI-enabled `nvb` (separate from the workspace) |
 
 Docs: [Getting started](docs/getting-started.md) · [Syntax](docs/syntax.md) ·
 [Standard library](docs/standard-library.md) · [CLI](docs/cli.md) · [Language notes](docs/language-spec.md) ·
+[GUI, Graphics, Async](docs/gui.md) · [Acceptance](docs/ACCEPTANCE.md) ·
 [Implementation status](docs/STATUS.md)
 
 License: MIT

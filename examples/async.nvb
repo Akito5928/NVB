@@ -1,0 +1,38 @@
+' Async/Await and NVB.Threading. Execution is cooperative: an Async function
+' runs to completion when it is called, so nothing here runs in parallel.
+Imports NVB.Threading
+
+Async Function Square(n As Integer) As Task(Of Integer)
+    Print "Square " & n
+    Return n * n
+End Function
+
+Async Function Fail() As Task(Of Integer)
+    Throw New Exception("boom")
+End Function
+
+Async Sub Report()
+    Dim a = Square(3)
+    Print "called"
+    Print Await a
+    Print Await Task.Run(Function() 40 + 2)
+    Try
+        Print Await Fail()
+    Catch ex As Exception
+        Print "caught " & ex.Message
+    End Try
+End Sub
+
+Report()
+
+Dim counter = New AtomicInteger(0)
+Dim worker = New Thread(Sub() counter.Add(5))
+worker.Start()
+worker.Join()
+Print counter.Value
+
+Dim gate = New Mutex()
+gate.Lock()
+Print gate.TryLock()
+gate.Unlock()
+Print gate.IsLocked

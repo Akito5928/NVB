@@ -1,0 +1,9 @@
+typed: hello
+2 clicks
+True 1 2
+Window 'Demo'
+  Label #status '2 clicks'
+  Button 'Click me'
+  TextBox 'hello'
+  CheckBox 'Agree' [x]
+  ListView items=2 selected=1
