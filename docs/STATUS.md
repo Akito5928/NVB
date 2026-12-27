@@ -1,4 +1,4 @@
-# Implementation status (version 1.0.0 release candidate)
+# Implementation status (version 1.0.0)
 
 Honest status against *NVB Master Specification 1.0 (rev 0.1)*. Nothing marked "not implemented" is
 pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`, `NVB2090`, `NVB2091`).
@@ -37,7 +37,7 @@ pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`,
 * Object fields are looked up by name at run time (slower than slot indexing).
 
 ## Road to 1.0 (suggested order)
-1. Confirm the open items in [ACCEPTANCE.md](ACCEPTANCE.md).
+1. Collect bug reports on 1.0.0.
 2. ByRef, Structure, overloading, Get/Set properties, Event, user-defined exceptions.
 3. Multi-file projects, serialized bytecode, `nvb build` artifacts.
 4. Package manager, LSP, debugger.

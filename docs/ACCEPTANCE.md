@@ -9,12 +9,12 @@ The original master specification is no longer available. These criteria replace
 | 1 | `Await` is accepted only in Async code and top-level code | done, tested |
 | 2 | Exceptions of never-awaited tasks are reported on stderr | done, tested |
 | 3 | `MessageBox.Show` fails in the regular build, like `Application.Run` | done, tested |
-| 4 | In the GUI build a message is shown even if no window was opened | implemented, **check by hand** |
-| 5 | Every CI job succeeds, including `gui-build` | **check in Actions** |
-| 6 | `gui/check.nvb` works on Windows (all six steps) | **check by hand** |
+| 4 | In the GUI build a message is shown even if no window was opened | done, checked on Windows |
+| 5 | Every CI job succeeds, including `gui-build` | done |
+| 6 | `gui/check.nvb` works on Windows (all six steps) | done |
 | 7 | Documentation matches the behaviour; version is 1.0.0 | done |
 
-The build is a release candidate until 4, 5 and 6 are confirmed.
+All criteria were met on 2026-12-27.
 The Linux and macOS windows only need to build; they are documented as unchecked.
 
 ## After 1.0
