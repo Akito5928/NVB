@@ -1,0 +1,64 @@
+# Publishes a GitHub Release from the binaries that CI already built and tested.
+# Runs when this file is changed on main, or by hand (Actions > Release > Run workflow).
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  VERSION: "1.0.0"
+  # the commit whose CI artifacts are released, and the one the tag points to
+  COMMIT: fd0ede8c8a09e02d03da08ebd91eca4da2e62016
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+      - name: Collect the CI artifacts and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh run list --workflow ci.yml --commit "$COMMIT" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::no successful CI run for $COMMIT"
+            exit 1
+          fi
+          mkdir dist
+          for entry in windows:windows-latest:x86_64 linux:ubuntu-latest:x86_64 macos:macos-latest:arm64; do
+            IFS=: read -r os runner arch <<< "$entry"
+            for kind in nvb nvb-gui; do
+              dir="$kind-$VERSION-$os-$arch"
+              gh run download "$run_id" -n "$kind-$runner" -D "$dir"
+              cp LICENSE README.md "$dir/"
+              if [ "$os" = windows ]; then
+                test -f "$dir/nvb.exe"
+                zip -qr "dist/$dir.zip" "$dir"
+              else
+                chmod +x "$dir/nvb"
+                tar -czf "dist/$dir.tar.gz" "$dir"
+              fi
+            done
+          done
+          cat > notes.md <<'NOTES'
+          NVB (Next VisualBasic) 1.0.0 — Free VB. Beyond Office.
+
+          - `nvb-*`: 通常版(CLI)
+          - `nvb-gui-*`: GUI版(`Application.Run` でウィンドウを開けます)
+
+          Async/Await と Threading は協調型で、並列には実行されません。
+          GUI の画面は Windows でのみ手動確認しています(Linux / macOS はビルドのみ)。
+          実行ファイルには署名がないため、初回起動時に OS の警告が出ることがあります。
+          NOTES
+          gh release create "v$VERSION" dist/* --target "$COMMIT" --title "NVB v$VERSION" --notes-file notes.md
