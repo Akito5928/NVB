@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">NVB — Next VisualBasic</title>
+  <desc id="desc">NVB brand lockup with the tagline Free VB. Beyond Office.</desc>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#39D5FF"/><stop offset=".5" stop-color="#1677F9"/><stop offset="1" stop-color="#0640B8"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="320" rx="24" fill="#061735"/>
+  <path d="M74 244V76h70l114 120V76h70v168h-68L144 122v122z" fill="url(#blue)"/>
+  <path d="M144 122v122H74z" fill="#06285F"/>
+  <path d="M360 58v204" stroke="#42628F" stroke-width="2"/>
+  <text x="405" y="161" fill="#F7FAFF" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="112" font-weight="800" letter-spacing="5">NVB</text>
+  <text x="412" y="207" fill="#BBD2F5" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="31" letter-spacing="3">Next VisualBasic</text>
+  <text x="405" y="273" fill="#F7FAFF" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="31" font-weight="600">Free VB. <tspan fill="#39BFFF">Beyond Office.</tspan></text>
+</svg>
