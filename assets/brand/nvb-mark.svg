@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">NVB mark</title>
+  <desc id="desc">A geometric ribbon-shaped N in electric blue on a midnight navy background.</desc>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#39D5FF"/>
+      <stop offset=".48" stop-color="#1677F9"/>
+      <stop offset="1" stop-color="#0640B8"/>
+    </linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B3B91"/>
+      <stop offset="1" stop-color="#03183F"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="104" fill="#061735"/>
+  <path d="M91 365V147h91l148 157V147h91v218h-88L182 207v158z" fill="url(#blue)"/>
+  <path d="M182 207v158h-91z" fill="url(#shade)" opacity=".92"/>
+  <path d="M330 304V147h91z" fill="#42D6FF" opacity=".42"/>
+</svg>
