@@ -43,6 +43,8 @@ pub struct Vm {
     handlers: Vec<Handler>,
     globals: Vec<Value>,
     out: Box<dyn Write>,
+    /// tasks that finished with an exception, to report the ones nobody looked at
+    failed_tasks: Vec<Value>,
 }
 
 fn arith(op: &Op, a: &Value, b: &Value) -> Result<Value, RtErr> {
@@ -202,7 +204,7 @@ impl Vm {
                     .collect(),
             })
             .collect();
-        Vm { classes, bc, consts, stack: Vec::new(), frames: Vec::new(), handlers: Vec::new(), globals, out }
+        Vm { classes, bc, consts, stack: Vec::new(), frames: Vec::new(), handlers: Vec::new(), globals, out, failed_tasks: Vec::new() }
     }
 
     pub fn run(&mut self) -> Result<(), Uncaught> {
@@ -221,6 +223,30 @@ impl Vm {
         };
         let _ = self.out.flush();
         result
+    }
+
+    fn finished_task(&mut self, r: Result<Value, RtErr>) -> Value {
+        let failed = r.is_err();
+        let t = crate::threading::completed(r);
+        if failed {
+            self.failed_tasks.push(t.clone());
+        }
+        t
+    }
+
+    /// Exceptions of tasks that were never awaited or inspected.
+    pub fn unobserved_task_errors(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for t in &self.failed_tasks {
+            if let Value::Native(n) = t {
+                if let NativeObj::Task(d) = &*n.borrow() {
+                    if let (false, Some(e)) = (d.observed.get(), &d.error) {
+                        out.push((e.kind.to_string(), e.message.clone()));
+                    }
+                }
+            }
+        }
+        out
     }
 
     fn push_frame(&mut self, func: usize, argc: usize) {
@@ -442,7 +468,10 @@ impl Vm {
                     NativeObj::Task(d) => match name {
                         "result" => crate::threading::await_task(recv),
                         "iscompleted" => Ok(Value::Bool(true)),
-                        "isfaulted" => Ok(Value::Bool(d.error.is_some())),
+                        "isfaulted" => {
+                            d.observed.set(true);
+                            Ok(Value::Bool(d.error.is_some()))
+                        }
                         _ => rt("InvalidOperationException", format!("Task has no property '{}'", name)),
                     },
                     NativeObj::Thread(_) => match name {
@@ -773,7 +802,7 @@ impl Vm {
                     }
                     "Task.Run" => {
                         let r = self.call_value_sync(&args[0], vec![]);
-                        crate::threading::completed(r)
+                        self.finished_task(r)
                     }
                     "Task.Await" => crate::threading::await_task(&args[0])?,
                     "Task.Delay" => {
@@ -782,7 +811,7 @@ impl Vm {
                     }
                     n if n.ends_with("Async") && n != "Task.Async" => {
                         let r = call_builtin(&n[..n.len() - 5], args, &mut *self.out);
-                        crate::threading::completed(r)
+                        self.finished_task(r)
                     }
                     "TypeOf" => Value::Bool(self.is_instance(&args[0], &args[1].display())),
                     "TryCast" => {
@@ -983,7 +1012,8 @@ impl Vm {
                 }
                 let args = self.pop_n(argc as usize);
                 let r = self.call_sync(f as usize, args);
-                self.stack.push(crate::threading::completed(r));
+                let t = self.finished_task(r);
+                self.stack.push(t);
             }
             Op::MakeCell => {
                 let v = self.pop();

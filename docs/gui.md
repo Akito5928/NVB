@@ -1,4 +1,4 @@
-# GUI, Graphics, Async and Threading (version 0.6)
+# GUI, Graphics, Async and Threading (version 1.0.0)
 
 ## Read this first: execution is cooperative
 The VM runs on **one thread**. Nothing in this document runs in parallel.
@@ -16,10 +16,11 @@ Code that waits for another thread or task to do something will never see it hap
 
 ## Async / Await
 * `Async Function` must return `Task` or `Task(Of T)` (NVB2086). `Async Sub` is allowed.
-* `Await` needs a Task (NVB2087). It is currently accepted outside `Async` functions too.
+* `Await` needs a Task (NVB2087). It is allowed only in `Async` Subs/Functions and in top-level code (NVB2092).
 * Async methods inside classes are not implemented (NVB2090).
-* An exception in an Async **Function** is stored in the Task and thrown by `Await`. If the Task is never
-  awaited, the exception is silently dropped.
+* An exception in an Async **Function** is stored in the Task and thrown by `Await`. If nobody looks at
+  it (`Await`, `Result`, `Wait`, `IsFaulted`), a warning is written to stderr when the program ends, and
+  `nvb test` fails that file.
 * An exception in an Async **Sub** is thrown at the call.
 * Task sources: `Task.Delay`, `Task.Run`, `Http.GetAsync`, `Http.GetStringAsync` (`Imports NVB.Net`),
   `File.ReadAllTextAsync`, `File.WriteAllTextAsync` (`Imports NVB.IO`).
@@ -52,7 +53,7 @@ Widgets: `Window`, `Button`, `Label`, `TextBox`, `TextArea`, `CheckBox`, `RadioB
 
 ### Opening a window
 The regular `nvb` binary has no window system. There `Application.Run` throws
-`InvalidOperationException`, and `MessageBox.Show` does nothing visible.
+`InvalidOperationException`, and so does `MessageBox.Show`.
 Use the GUI-enabled binary built by the `gui-build` CI job (artifacts `nvb-gui-<os>`), or:
 
 ```text
@@ -60,12 +61,12 @@ cd gui/nvb-gui
 cargo build --release
 ```
 
-`MessageBox.Show` messages are displayed inside an NVB window, so they appear only while
-`Application.Run` is active.
+`MessageBox.Show` does not block. Its message is displayed inside an NVB window: the current one, the next
+one opened by `Application.Run`, or, if the program ends without opening one, a window created for it.
 
-**The renderer has not been built or run by the developer. Treat it as unverified until the `gui-build`
-job succeeds and a window has been checked by hand.** That job uses `continue-on-error`, so a failure
-does not turn the whole run red: open each `gui (...)` job and check it.
+Verification: a window with a button and a text box has been checked by hand on Windows. The full
+checklist is `gui/check.nvb`. The Linux and macOS builds are compiled by CI but their windows have **not**
+been checked.
 
 Not implemented: GUI designer, absolute positioning, file dialogs, keyboard/mouse events, custom fonts
 (non-Latin text in the window may not render with the default fonts).

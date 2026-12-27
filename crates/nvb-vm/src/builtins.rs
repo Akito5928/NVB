@@ -456,6 +456,9 @@ pub fn call_builtin(name: &str, a: Vec<Value>, out: &mut dyn Write) -> Result<Va
         return Ok(Value::Nothing);
     }
     if name == "MessageBox.Show" {
+        if crate::gui::backend().is_none() {
+            return rt("InvalidOperationException", "this build of nvb cannot show message boxes: use the GUI-enabled build (see docs/gui.md)");
+        }
         crate::gui::push_message(a.get(1).map(|t| t.display()).unwrap_or_default(), a[0].display());
         return Ok(Value::Nothing);
     }

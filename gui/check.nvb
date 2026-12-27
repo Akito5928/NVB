@@ -1,0 +1,32 @@
+' Manual check of the GUI build:  nvb run gui/check.nvb
+Imports NVB.GUI
+
+MessageBox.Show("1. This message appears when the window opens.", "check")
+
+Dim window = New Window("NVB GUI check")
+Dim status = New Label("Try each control")
+Dim count = 0
+Dim button = New Button("2. Count")
+Dim box = New TextBox("")
+Dim check = New CheckBox("4. Check me")
+Dim list = New ListView()
+Dim message = New Button("6. Message box")
+list.AddItem("5. first item")
+list.AddItem("second item")
+
+button.OnClick = Sub()
+    count = count + 1
+    status.Text = count & " clicks"
+End Sub
+box.OnChanged = Sub() status.Text = "3. typed: " & box.Text
+check.OnChanged = Sub() status.Text = "checked: " & check.Checked
+list.OnChanged = Sub() status.Text = "selected: " & list.Selected
+message.OnClick = Sub() MessageBox.Show("Button message", "check")
+
+window.Add(status)
+window.Add(button)
+window.Add(box)
+window.Add(check)
+window.Add(list)
+window.Add(message)
+Application.Run(window)

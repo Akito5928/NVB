@@ -468,7 +468,7 @@ impl Checker {
         self.cur_class = Some(lc.to_string());
         self.in_shared = shared;
         self.cur_module = None;
-        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_sub: f.is_sub, infer: false, rets: Vec::new() });
+        self.func = Some(FuncCtx { ret: f.ret_ty.clone(), is_async: f.is_async, is_sub: f.is_sub, infer: false, rets: Vec::new() });
         self.loops.clear();
         self.push();
         if !shared {

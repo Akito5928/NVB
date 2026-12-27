@@ -3,7 +3,7 @@
 #   cd gui/nvb-gui && cargo build --release
 [package]
 name = "nvb-gui"
-version = "0.6.0"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 

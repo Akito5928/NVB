@@ -36,11 +36,10 @@ jobs:
           if-no-files-found: ignore
 
   # The GUI-enabled build (egui window backend). It is a separate crate, so a problem here never
-  # affects the regular build above; it may fail without failing the whole run.
+  # affects the regular build above.
   gui-build:
     name: gui (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -61,4 +60,4 @@ jobs:
           path: |
             gui/nvb-gui/target/release/nvb
             gui/nvb-gui/target/release/nvb.exe
-          if-no-files-found: ignore
+          if-no-files-found: error

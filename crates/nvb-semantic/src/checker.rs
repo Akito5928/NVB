@@ -59,6 +59,8 @@ enum PathKind {
 }
 
 struct FuncCtx {
+    /// declared `Async`, so `Await` is allowed
+    is_async: bool,
     ret: Ty,
     is_sub: bool,
     /// lambda whose return type is inferred from its Return statements
@@ -748,7 +750,7 @@ impl Checker {
             (r, _) => r.clone(),
         };
         let ctx_is_sub = f.is_sub || (f.is_async && matches!(&f.ret_ty, Ty::Task(t) if matches!(**t, Ty::Unit)));
-        self.func = Some(FuncCtx { ret: ret_ctx, is_sub: ctx_is_sub, infer: false, rets: Vec::new() });
+        self.func = Some(FuncCtx { ret: ret_ctx, is_async: f.is_async, is_sub: ctx_is_sub, infer: false, rets: Vec::new() });
         self.loops.clear();
         self.push();
         for (p, ty) in f.params.iter().zip(f.param_tys.clone()) {
@@ -1308,7 +1310,7 @@ impl Checker {
         };
         let saved_func = self.func.take();
         let saved_loops = std::mem::take(&mut self.loops);
-        self.func = Some(FuncCtx { ret: ret_ctx.clone(), is_sub: l.is_sub, infer, rets: Vec::new() });
+        self.func = Some(FuncCtx { ret: ret_ctx.clone(), is_async: false, is_sub: l.is_sub, infer, rets: Vec::new() });
         self.push();
         for (p, ty) in l.params.iter().zip(ptys.clone()) {
             self.declare_local(&p.name, p.span, ty, false);
@@ -1378,6 +1380,10 @@ impl Checker {
             _ => unreachable!(),
         };
         self.check_expr(&mut inner, None);
+        // no function context means top-level code, where Await is allowed
+        if self.func.as_ref().map_or(false, |f| !f.is_async) {
+            self.err_hint("NVB2092", span, "'Await' is only allowed in an Async Sub, an Async Function or top-level code", "add 'Async' to the declaration");
+        }
         let ty = match inner.ty.clone() {
             Ty::Task(t) => *t,
             Ty::Unknown => Ty::Unknown,

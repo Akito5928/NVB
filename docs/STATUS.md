@@ -1,4 +1,4 @@
-# Implementation status (milestone 6 / version 0.6)
+# Implementation status (version 1.0.0 release candidate)
 
 Honest status against *NVB Master Specification 1.0 (rev 0.1)*. Nothing marked "not implemented" is
 pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`, `NVB2090`, `NVB2091`).
@@ -11,7 +11,7 @@ pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`,
 * **Milestone 3:** `Enum` (explicit values, `<Flags>` with `Or`/`And`, comparison, `Parse`/`FromValue`, prints as member name, `CInt(e)` to integer), `ParamArray` (and `name() As T` array parameters), `Set<T>` (Add/Remove/Contains/Union/Intersect/Except/Count), `Queue<T>`, `Stack<T>`, `For Each` over all collections.
 * **Milestone 4:** lambdas (`Function(x As Integer) x * x`, multi-line `Function`/`Sub` bodies, return-type inference) with real closures (captured variables are shared cells), `Func(Of ...)`/`Action(Of ...)` types, `Delegate` declarations, `f(x)` / `f.Invoke(x)`; **generics** for classes, interfaces and module-level functions (`Class Box(Of T)`, `Function First(Of T)(...)`, multiple type parameters, type-argument inference incl. lambdas, constraints `As Interface/Class/New`, nested generics, generic base classes/interfaces) implemented by monomorphization; `List.ForEach/Where/Select/Any/All`; `TypeOf x Is T`, `CType`, `DirectCast`, `TryCast` (class/interface/simple-type casts); `Using ... End Using` with the built-in `IDisposable` (disposes on normal exit, `Return`/`Exit`, and exceptions).
 * **Milestone 5 (libraries):** NVB.JSON, DateTime/TimeSpan, NVB.Net (HTTP/HTTPS client, TCP, UDP, DNS), NVB.Data (SQLite), NVB.Web (HTTP server with routing, middleware, static files, cookies, sessions), NVB.Security (SHA-256/SHA-1/HMAC, secure random, Base64). Multi-line lambdas may now appear inside call parentheses. See [standard-library.md](standard-library.md).
-* **Milestone 6:** NVB.Graphics, NVB.GUI widget model and events, `Async`/`Await`/`Task` and NVB.Threading (both cooperative, nothing runs in parallel). The window renderer (`gui/nvb-gui`) is **unverified**. See [gui.md](gui.md) and [ACCEPTANCE.md](ACCEPTANCE.md).
+* **Milestone 6:** NVB.Graphics, NVB.GUI widget model and events, `Async`/`Await`/`Task` and NVB.Threading (both cooperative, nothing runs in parallel). The window renderer (`gui/nvb-gui`) is checked by hand on Windows only. See [gui.md](gui.md) and [ACCEPTANCE.md](ACCEPTANCE.md).
 * Language: Dim/Const/inference, all numeric types incl. checked overflow, Boolean, Char, String (`&`, interpolation), Select Case, For/For Each/While/Do, Function/Sub, Optional + named arguments, recursion, Module/Namespace, arrays, `List<T>`, `Dictionary<K,V>`, Try/Catch/Finally/Throw with exception hierarchy, top-level statements, `Sub Main` entry.
 * Standard library slice: see [standard-library.md](standard-library.md).
 * CLI: `new init run build(partial) test check fmt clean version help`.
@@ -37,7 +37,7 @@ pretended to work: the compiler reports an explicit error (`NVB1090`, `NVB2006`,
 * Object fields are looked up by name at run time (slower than slot indexing).
 
 ## Road to 1.0 (suggested order)
-1. Verify the GUI build on all three systems; fix what the CI finds.
+1. Confirm the open items in [ACCEPTANCE.md](ACCEPTANCE.md).
 2. ByRef, Structure, overloading, Get/Set properties, Event, user-defined exceptions.
 3. Multi-file projects, serialized bytecode, `nvb build` artifacts.
 4. Package manager, LSP, debugger.

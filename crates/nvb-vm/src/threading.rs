@@ -12,6 +12,8 @@ use std::rc::Rc;
 pub struct TaskData {
     pub result: Option<Value>,
     pub error: Option<RtErr>,
+    /// set once the program has looked at the outcome (Await, Result, Wait, IsFaulted)
+    pub observed: std::cell::Cell<bool>,
 }
 
 #[derive(Debug)]
@@ -27,8 +29,8 @@ pub fn native(n: NativeObj) -> Value {
 
 pub fn completed(r: Result<Value, RtErr>) -> Value {
     match r {
-        Ok(v) => native(NativeObj::Task(TaskData { result: Some(v), error: None })),
-        Err(e) => native(NativeObj::Task(TaskData { result: None, error: Some(e) })),
+        Ok(v) => native(NativeObj::Task(TaskData { result: Some(v), error: None, observed: Default::default() })),
+        Err(e) => native(NativeObj::Task(TaskData { result: None, error: Some(e), observed: Default::default() })),
     }
 }
 
@@ -36,10 +38,13 @@ pub fn completed(r: Result<Value, RtErr>) -> Value {
 pub fn await_task(t: &Value) -> Result<Value, RtErr> {
     match t {
         Value::Native(n) => match &*n.borrow() {
-            NativeObj::Task(d) => match &d.error {
-                Some(e) => Err(e.clone()),
-                None => Ok(d.result.clone().unwrap_or(Value::Nothing)),
-            },
+            NativeObj::Task(d) => {
+                d.observed.set(true);
+                match &d.error {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(d.result.clone().unwrap_or(Value::Nothing)),
+                }
+            }
             _ => rt("InvalidCastException", "Await needs a Task"),
         },
         Value::Nothing => rt("NullReferenceException", "the Task is Nothing"),

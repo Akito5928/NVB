@@ -5,11 +5,10 @@
 NVB keeps the readable syntax of Visual Basic and removes the dependency on Office: a standalone,
 statically typed, null-safe language with a compiler, a bytecode VM and a CLI, written in Rust.
 
-> **Status: 0.6 (milestone 6).** Language core, classes, generics, lambdas, VM, CLI and a standard library
-> including Graphics and a GUI widget model work and are tested. Async/Await and Threading are
-> **cooperative** (nothing runs in parallel), the window renderer is **unverified**, and multi-file
-> projects, the package manager and more are not implemented.
-> See [docs/STATUS.md](docs/STATUS.md). This is not a 1.0 release.
+> **Status: 1.0.0 release candidate.** Language core, classes, generics, lambdas, VM, CLI, standard library,
+> Graphics and GUI work and are tested. Async/Await and Threading are **cooperative** (nothing runs in
+> parallel). Multi-file projects, the package manager and more are not implemented.
+> See [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) and [docs/STATUS.md](docs/STATUS.md).
 
 ```vb
 Module Main

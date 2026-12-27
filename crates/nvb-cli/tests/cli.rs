@@ -479,10 +479,10 @@ fn application_run_needs_the_gui_build() {
 }
 
 #[test]
-fn message_box_is_silent_without_the_gui_build() {
-    let (out, err, ok) = run_src("msgbox", "Imports NVB.GUI\nMessageBox.Show(\"hi\", \"title\")\nPrint \"after\"\n");
-    assert!(ok, "{}", err);
-    assert_eq!(out, "after\n");
+fn message_box_needs_the_gui_build() {
+    let (_, err, ok) = run_src("msgbox", "Imports NVB.GUI\nMessageBox.Show(\"hi\")\n");
+    assert!(!ok);
+    assert!(err.contains("GUI-enabled build"), "{}", err);
 }
 
 #[test]
@@ -529,4 +529,29 @@ fn no_legacy_project_name_anywhere_in_the_repository() {
     let mut found = Vec::new();
     scan(&repo_root(), &legacy_marker(), &mut found);
     assert!(found.is_empty(), "legacy project name found:\n{}", found.join("\n"));
+}
+
+#[test]
+fn await_is_rejected_outside_async_code() {
+    expect_compile_errors(&[
+        ("await_func", "Function F() As Integer\n    Return Await Task.Run(Function() 1)\nEnd Function\n", &["NVB2092"]),
+        ("await_lambda", "Async Sub M()\n    Dim f = Function() Await Task.Run(Function() 1)\nEnd Sub\n", &["NVB2092"]),
+    ]);
+    let (out, err, ok) = run_src("await_top", "Print Await Task.Run(Function() 7)\n");
+    assert!(ok, "{}", err);
+    assert_eq!(out, "7\n");
+}
+
+#[test]
+fn unobserved_task_errors_are_reported() {
+    let decl = "Async Function F() As Task\n    Throw New Exception(\"lost\")\nEnd Function\n";
+    let (out, err, ok) = run_src("unobserved", &format!("{}Dim t = F()\nPrint 1\n", decl));
+    assert!(ok, "{}", err);
+    assert_eq!(out, "1\n");
+    assert!(err.contains("never awaited: Exception: lost"), "{}", err);
+    let seen = format!("{}Dim t = F()\nPrint t.IsFaulted\nTry\n    Await F()\nCatch ex As Exception\n    Print ex.Message\nEnd Try\n", decl);
+    let (out, err, ok) = run_src("observed", &seen);
+    assert!(ok, "{}", err);
+    assert_eq!(out, "True\nlost\n");
+    assert!(!err.contains("never awaited"), "{}", err);
 }

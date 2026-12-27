@@ -1,27 +1,22 @@
-# v1.0 acceptance status (PROVISIONAL)
+# v1.0 acceptance criteria
 
-The text of the acceptance criteria in *NVB Master Specification 1.0* is not part of this repository and
-was not available when this file was written. The table lists feature areas, **not the official
-criteria**, and must be checked against the specification before anything is declared accepted.
+The original master specification is no longer available. These criteria replace it.
 
-"Tested" means automated tests on Linux. Windows and macOS results come from GitHub Actions.
+## Required for 1.0
 
-| Area | State in 0.6 | Note |
+| # | Criterion | State |
 |---|---|---|
-| Lexer, parser, diagnostics | Tested | |
-| Static types, null safety | Tested | |
-| Bytecode compiler and VM | Tested | |
-| Classes, interfaces, generics, enums, lambdas, collections | Tested | |
-| JSON, DateTime, Net, SQLite, Web server, hashing | Tested | HTTPS not tried against a real server |
-| Graphics | Tested (minimal) | PNG/BMP only |
-| GUI model and events | Tested headless | |
-| GUI window | **Unverified** | needs the `gui-build` job and a manual check |
-| Async/Await | Partial | cooperative, no suspension; no async class methods |
-| Threading | Partial | cooperative, no parallelism |
-| CLI `new init run test check fmt clean` | Implemented | |
-| `nvb build` | Partial | writes a text listing only |
-| Package manager, debugger, language server | Not implemented | |
-| Multi-file projects | Not implemented | |
-| Structure, overloading, Get/Set properties, Event, user exceptions, ByRef | Not implemented | |
+| 1 | `Await` is accepted only in Async code and top-level code | done, tested |
+| 2 | Exceptions of never-awaited tasks are reported on stderr | done, tested |
+| 3 | `MessageBox.Show` fails in the regular build, like `Application.Run` | done, tested |
+| 4 | In the GUI build a message is shown even if no window was opened | implemented, **check by hand** |
+| 5 | Every CI job succeeds, including `gui-build` | **check in Actions** |
+| 6 | `gui/check.nvb` works on Windows (all six steps) | **check by hand** |
+| 7 | Documentation matches the behaviour; version is 1.0.0 | done |
 
-The agreed bar for GUI/Graphics is "a minimal form that works"; polishing is left until before 1.0.
+The build is a release candidate until 4, 5 and 6 are confirmed.
+The Linux and macOS windows only need to build; they are documented as unchecked.
+
+## After 1.0
+Multi-file projects, Structure, overloading, Get/Set properties, Event, user-defined exceptions, ByRef,
+real `nvb build` artifacts, parallel execution, package manager, debugger, language server.

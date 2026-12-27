@@ -106,13 +106,49 @@ fn compile_file(path: &Path) -> Result<Compiled, ()> {
 fn execute(bc: Bytecode, file: &str) -> u8 {
     let out: Box<dyn std::io::Write> = Box::new(std::io::BufWriter::new(std::io::stdout()));
     let mut vm = nvb_vm::Vm::new(bc, out);
-    match vm.run() {
-        Ok(()) => 0,
+    let result = vm.run();
+    let shown = show_pending_messages(&mut vm);
+    report_unobserved(&vm);
+    match result {
+        Ok(()) => shown,
         Err(u) => {
             eprintln!("Unhandled exception: {}: {}", u.kind, u.message);
             for (func, line) in u.trace.iter() {
                 eprintln!("   at {} ({}:{})", func, file, line);
             }
+            1
+        }
+    }
+}
+
+fn report_unobserved(vm: &nvb_vm::Vm) -> bool {
+    let errors = vm.unobserved_task_errors();
+    for (kind, message) in &errors {
+        eprintln!("warning: exception in a Task that was never awaited: {}: {}", kind, message);
+    }
+    !errors.is_empty()
+}
+
+/// `MessageBox.Show` queues its message for the open window. If the program ended without
+/// opening one, show a window for the queued messages so that they are not lost.
+fn show_pending_messages(vm: &mut nvb_vm::Vm) -> u8 {
+    let Some(show) = nvb_vm::gui::backend() else { return 0 };
+    let messages = nvb_vm::gui::take_messages();
+    if messages.is_empty() {
+        return 0;
+    }
+    for (title, text) in messages {
+        nvb_vm::gui::push_message(title, text);
+    }
+    let window = nvb_vm::gui::new_widget("Window", &[nvb_vm::Value::str("NVB")]).and_then(|w| nvb_vm::gui::widget_of(&w));
+    let shown = match window {
+        Ok(w) => show(vm, w),
+        Err(e) => Err(e.message),
+    };
+    match shown {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: cannot show the message box: {}", e);
             1
         }
     }
@@ -320,7 +356,13 @@ fn cmd_test() -> u8 {
             Ok(c) => {
                 let sink: Box<dyn std::io::Write> = Box::new(std::io::sink());
                 let mut vm = nvb_vm::Vm::new(c.bc, sink);
-                match vm.run() {
+                let result = vm.run();
+                let unobserved = report_unobserved(&vm);
+                match result {
+                    Ok(()) if unobserved => {
+                        println!("FAILED");
+                        failed += 1;
+                    }
                     Ok(()) => {
                         println!("ok");
                         passed += 1;
