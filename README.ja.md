@@ -1,8 +1,6 @@
 <p align="center">
-  <strong>Next VisualBasic</strong>
+  <img src="assets/brand/nvb-lockup.svg" alt="NVB — Next VisualBasic. Free VB. Beyond Office." width="760">
 </p>
-
-<h1 align="center">NVB</h1>
 
 <p align="center">
   <strong>Free VB. Beyond Office.</strong><br>
